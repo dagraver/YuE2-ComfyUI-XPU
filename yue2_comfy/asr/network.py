@@ -402,7 +402,7 @@ class Network(nn.Module):
         cos, sin, cache = static["cos"], static["sin"], static["cache"]
         logits = self._forward(x, cos, sin, cache, 0)
         del x
-        stepper = self._stepper(static, len(ids)) if device.type == "cuda" and GRAPHS else None
+        stepper = self._stepper(static, len(ids)) if device.type in ("cuda", "xpu") and GRAPHS else None
 
         checked = [len(ids)]
 
@@ -581,7 +581,7 @@ class GraphStep:
         The rehearsals and that replay write only position ``start``, which its
         first step writes again.
         """
-        from ..runtime import launched
+        from ..runtime import capture_step
 
         device, dtype = net.device, net.dtype
         room = static["room"]
@@ -591,16 +591,7 @@ class GraphStep:
         self.reset(start)
         self.position.fill_(start)
         run = lambda: net._graph_step(self.token, self.position, self.mask, static)
-        side = torch.cuda.Stream(device)
-        side.wait_stream(torch.cuda.current_stream(device))
-        with torch.cuda.stream(side):
-            for _ in range(2):
-                run()
-        torch.cuda.current_stream(device).wait_stream(side)
-        self.graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(self.graph, capture_error_mode=CAPTURE_MODE):
-            self.out = run()
-        launched(self.graph)
+        self.graph, self.out = capture_step(run, device)
 
     def reset(self, start: int) -> None:
         """Ready for a request whose first ``start`` positions the cache already holds."""

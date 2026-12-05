@@ -105,7 +105,8 @@ def pinned_attention(backend: str):
     plain ``torch.cuda.CUDAGraph`` just before recording and records with
     torch's default mode, under which another thread's memory query can abort
     the process; the one this class hands out records with ``CAPTURE_MODE``.
-    See ``guarded_graph``.
+    See ``guarded_graph``. The capture-mode guard addresses a CUDA allocator
+    issue and has no XPU analogue, so on XPU the plain ``XPUGraph`` is kept.
 
     This covers the AR stages only. The acoustic stage has its own kernel; see
     ``fused_attention``.
@@ -126,7 +127,12 @@ def pinned_attention(backend: str):
 
         @graph.setter
         def graph(self, value):
-            self._guarded = None if value is None else guarded_graph()
+            if value is None:
+                self._guarded = None
+            elif getattr(self.device, "type", self.device) == "xpu":
+                self._guarded = value
+            else:
+                self._guarded = guarded_graph()
 
         def __init__(self, *args, **kwargs):
             kwargs["attention_backend"] = attention.SDPA
@@ -217,6 +223,44 @@ def _guarded_class():
             super().capture_begin(pool=pool, capture_error_mode=CAPTURE_MODE, **kwargs)
 
     return GuardedGraph
+
+
+def capture_step(run, device, warmup=2):
+    """Record ``run`` as a device graph after ``warmup`` rehearsals on a side stream.
+
+    Returns ``(graph, out)``. On XPU a plain ``XPUGraph`` is captured (the CUDA
+    capture-mode guard addresses a CUDA allocator issue and has no XPU analogue);
+    on CUDA the pack's guarded graph and ``CAPTURE_MODE`` are kept. The graph is
+    replayed once here so its allocations outlive it (see ``launched``). The
+    caller writes the graph's input tensors before each later replay and reads
+    ``out`` after.
+    """
+    import torch
+
+    if device.type == "xpu":
+        side = torch.xpu.Stream(device)
+        side.wait_stream(torch.xpu.current_stream(device))
+        with torch.xpu.stream(side):
+            for _ in range(warmup):
+                run()
+        torch.xpu.current_stream(device).wait_stream(side)
+        graph = torch.xpu.XPUGraph()
+        with torch.xpu.graph(graph):
+            out = run()
+        graph.replay()
+        return graph, out
+
+    side = torch.cuda.Stream(device)
+    side.wait_stream(torch.cuda.current_stream(device))
+    with torch.cuda.stream(side):
+        for _ in range(warmup):
+            run()
+    torch.cuda.current_stream(device).wait_stream(side)
+    graph = guarded_graph()
+    with torch.cuda.graph(graph, capture_error_mode=CAPTURE_MODE):
+        out = run()
+    launched(graph)
+    return graph, out
 
 
 GROUPED_BACKEND = "CUDNN_ATTENTION"

@@ -205,7 +205,7 @@ def _hear(net, vocab, tokenizer, audio, code, cancelled, progress):
     limit = vocab.context - start
     picker = Picker(vocab, net.device)
     static = net.static()
-    graphs = net.device.type == "cuda" and network.GRAPHS
+    graphs = net.device.type in ("cuda", "xpu") and network.GRAPHS
     heard = {"segments": [], "windows": 0, "again": 0, "skipped": 0, "disagreed": False, "languages": []}
     seek = 0
     while seek < total:

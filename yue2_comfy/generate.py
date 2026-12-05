@@ -18,7 +18,7 @@ import logging
 import re
 import time
 
-from . import phrasing, placement, runtime, transpose
+from . import devices, phrasing, placement, runtime, transpose
 from .constants import (
     AUTO_MIN_SECONDS, CONTEXT, FRAME_SECONDS, MAX_SECONDS, SAMPLE_RATE, length_ceiling,
     normalize_seed, seconds_to_tokens, sung_lines,
@@ -510,7 +510,7 @@ def _decode(models, latents, progress, cancelled, timing, band=None):
             try:
                 audio = _decode_tiled(vae, z, core, progress, cancelled, band)
                 break
-            except torch.cuda.OutOfMemoryError:
+            except torch.OutOfMemoryError:
                 if position == len(sizes) - 1:
                     raise
                 log.warning(
@@ -518,12 +518,12 @@ def _decode(models, latents, progress, cancelled, timing, band=None):
                     "retrying with %d. This run will not sound bit-identical to one "
                     "that decoded in a single tile size.", core, sizes[position + 1],
                 )
-                torch.cuda.empty_cache()
+                devices.empty_cache(device)
     finally:
         vae.to("cpu")
         _forget_computed_weights(vae)
-        if device.type == "cuda":
-            torch.cuda.empty_cache()
+        if devices.is_accelerator(device):
+            devices.empty_cache(device)
 
     if not torch.isfinite(audio).all():
         raise ValueError("The decoder produced non-finite audio")
@@ -570,13 +570,14 @@ def _decode_tiled(vae, z, core_frames, progress, cancelled, band=None):
     import torch
 
     stage = band or Stages.DECODE
-    trim = next(vae.parameters()).device.type == "cuda"
+    trim_device = next(vae.parameters()).device
+    trim = devices.is_accelerator(trim_device)
 
     def report(done, total):
         if cancelled is not None and cancelled():
             raise InterruptedError("Cancelled during decode")
         if trim:
-            torch.cuda.empty_cache()
+            devices.empty_cache(trim_device)
         _band(progress, stage, done, total)
 
     return vae.decode_tiled(z, core_frames=core_frames,

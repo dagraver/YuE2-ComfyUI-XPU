@@ -39,6 +39,7 @@ import logging
 import torch
 import torch.nn.functional as F
 
+from . import devices
 from .vendor.yue2.protocol import (ABC_END, CODEC_OFFSET, CODEC_SIZE, MUSIC_END,
                                    VOCAB_SIZE)
 
@@ -186,7 +187,7 @@ def narrowed(models, enabled: bool = True):
     """
     lm = getattr(models, "lm", None)
     card = getattr(models, "device", None)
-    if not enabled or lm is None or getattr(card, "type", "cpu") != "cuda":
+    if not enabled or lm is None or not devices.is_accelerator(card):
         yield
         return
     try:

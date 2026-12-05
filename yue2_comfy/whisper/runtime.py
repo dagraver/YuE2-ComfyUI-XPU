@@ -21,6 +21,8 @@ import logging
 import os
 import threading
 
+from .. import devices
+
 log = logging.getLogger(__name__)
 
 KEEP_RESULTS = 8
@@ -58,13 +60,7 @@ def unload() -> None:
 
         mm.soft_empty_cache()
     except Exception:
-        try:
-            import torch
-
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            log.debug("[yue2_comfy.whisper] no cache to empty", exc_info=True)
+        devices.empty_cache()
 
 
 def acquire(folder: str, device, progress=None, low_vram: bool = False) -> tuple:
