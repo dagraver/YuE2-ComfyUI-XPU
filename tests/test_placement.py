@@ -342,8 +342,10 @@ def test_a_move_counts_only_what_was_not_already_there():
 def test_the_pinned_route_carries_the_bytes_exactly(monkeypatch):
     """Tiny buffers, so that one tensor spans several of them and both are reused."""
     torch = pytest.importorskip("torch")
-    if not torch.cuda.is_available():
-        pytest.skip("needs a CUDA card")
+    card = ("cuda" if torch.cuda.is_available()
+            else "xpu" if torch.xpu.is_available() else None)
+    if card is None:
+        pytest.skip("needs a CUDA or XPU card")
     monkeypatch.setattr(p, "STAGE_BYTES", 4096)
     torch.manual_seed(0)
     tensors = [torch.randn(3001, dtype=torch.bfloat16),
@@ -351,9 +353,9 @@ def test_the_pinned_route_carries_the_bytes_exactly(monkeypatch):
                torch.randint(-127, 127, (10000,), dtype=torch.int8),
                torch.empty(0),
                torch.randn(5, 7, 3, dtype=torch.float32)]
-    copies = p._to_card(tensors, torch.device("cuda"))
+    copies = p._to_card(tensors, torch.device(card))
     for tensor, copy in zip(tensors, copies):
-        assert copy.device.type == "cuda"
+        assert copy.device.type == card
         assert copy.dtype == tensor.dtype and copy.shape == tensor.shape
         assert torch.equal(copy.cpu(), tensor)
 
@@ -361,14 +363,16 @@ def test_the_pinned_route_carries_the_bytes_exactly(monkeypatch):
 def test_a_move_outside_inference_mode_may_follow_the_first_one_inside_it(monkeypatch):
     """The buffers are made on the first move; made in inference mode, no later move outside it could write them."""
     torch = pytest.importorskip("torch")
-    if not torch.cuda.is_available():
-        pytest.skip("needs a CUDA card")
+    card = ("cuda" if torch.cuda.is_available()
+            else "xpu" if torch.xpu.is_available() else None)
+    if card is None:
+        pytest.skip("needs a CUDA or XPU card")
     monkeypatch.setattr(p, "_STAGING", {})
     monkeypatch.setattr(p, "STAGE_BYTES", 4096)
     tensor = torch.randn(3001)
     with torch.inference_mode():
-        p._to_card([tensor], torch.device("cuda"))
-    copy = p._to_card([tensor], torch.device("cuda"))[0]
+        p._to_card([tensor], torch.device(card))
+    copy = p._to_card([tensor], torch.device(card))[0]
     assert torch.equal(copy.cpu(), tensor)
 
 

@@ -97,6 +97,13 @@ def _efficient_takes_lengths() -> bool:
         return False
 
 
+def _type(device):
+    """``'cuda'``, ``'xpu'`` or ``'cpu'`` for a torch device or the plain string a test may pass."""
+    if isinstance(device, str):
+        return device.split(":", 1)[0]
+    return getattr(device, "type", None)
+
+
 def _major(device):
     """The compute capability's major number of the card at ``device``; None where there is no CUDA card to ask."""
     try:
@@ -138,6 +145,9 @@ def engine_for(name: str, device, dtype=None):
     """
     if name == SDPA:
         return None
+    if _type(device) != "cuda":
+        raise ValueError("'fast' and 'flash' attention need a CUDA card; on this device "
+                         "('{}') choose 'sdpa'.".format(_type(device) or device))
     major = _major(device)
     old = major is not None and major < 8
     if name == FAST:

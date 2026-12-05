@@ -417,8 +417,8 @@ def _empty_cache() -> None:
     try:
         import torch
 
+        devices.empty_cache()
         if torch.cuda.is_available():
-            torch.cuda.empty_cache()
             torch.cuda.ipc_collect()
     except Exception:
         log.debug("[yue2_comfy.loader._empty_cache] skipped", exc_info=True)
@@ -500,7 +500,7 @@ def acquire(files: Files, device_spec: str = "auto", variant: str = "standard",
 
             if progress is not None:
                 progress.text("Packing the layers into INT8")
-            quantized.compress(lm, device if device.type == "cuda" else None)
+            quantized.compress(lm, device if devices.is_accelerator(device) else None)
         _STATE.update(key=key, lm=lm, vae=vae, tokenizer=tokenizer)
         log.info("[yue2_comfy.loader] resident on %s%s", device, _vram_suffix(device))
         return Models(lm, vae, tokenizer, device, offload, bool(low_vram), loras)
@@ -509,11 +509,10 @@ def acquire(files: Files, device_spec: str = "auto", variant: str = "standard",
 def _vram_suffix(device) -> str:
     """', 7.13 GiB allocated' when that number exists, otherwise nothing."""
     try:
-        import torch
-
-        if getattr(device, "type", None) != "cuda":
+        if not devices.is_accelerator(device):
             return ""
-        gib = torch.cuda.memory_allocated(device) / (1024 ** 3)
+        module = devices.accelerator(device)
+        gib = module.memory_allocated(device) / (1024 ** 3)
         return ", {:.2f} GiB allocated".format(gib)
     except Exception:
         return ""

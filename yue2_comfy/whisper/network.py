@@ -276,7 +276,7 @@ class GraphStep:
         The rehearsals and that replay write only position ``start``, which its
         first step writes again.
         """
-        from ..runtime import guarded_graph, launched
+        from ..runtime import capture_step
 
         device, dtype = net.device, net.dtype
         self.token = torch.zeros(1, 1, dtype=torch.long, device=device)
@@ -285,16 +285,7 @@ class GraphStep:
         self.reset(start)
         self.position.fill_(start)
         run = lambda: net._graph_step(self.token, self.position, self.mask, static)  # noqa: E731
-        side = torch.cuda.Stream(device)
-        side.wait_stream(torch.cuda.current_stream(device))
-        with torch.cuda.stream(side):
-            for _ in range(2):
-                run()
-        torch.cuda.current_stream(device).wait_stream(side)
-        self.graph = guarded_graph()
-        with torch.cuda.graph(self.graph, capture_error_mode=CAPTURE_MODE):
-            self.out = run()
-        launched(self.graph)
+        self.graph, self.out = capture_step(run, device)
 
     def reset(self, start: int) -> None:
         """Ready for a decoding whose first ``start`` positions the cache already holds."""

@@ -610,9 +610,10 @@ class YuE2WriteSong:
         notes = writer.findings(style, lyrics, lines)
         if keep_model_loaded and not llm.available():
             notes.append(
-                "'keep_model_loaded' did nothing: without llama-cpp-python the model "
-                "runs in a subprocess and leaves with it. Every run reloads it from "
-                "the page cache, which costs seconds rather than a download.")
+                ("info",
+                 "'keep_model_loaded' did nothing: without llama-cpp-python the model "
+                 "runs in a subprocess and leaves with it. Every run reloads it from "
+                 "the page cache, which costs seconds rather than a download."))
         announce(unique_id, notes)
         log.info("[yue2_comfy] wrote %d sung lines from %s via %s | seed %s",
                  writer.sung(lyrics), os.path.basename(path), llm.backend(), seed)

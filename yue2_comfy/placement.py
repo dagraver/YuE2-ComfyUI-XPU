@@ -52,6 +52,8 @@ import gc
 import logging
 import time
 
+from . import devices
+
 log = logging.getLogger(__name__)
 
 AUTO, ON, OFF = "auto", "on", "off"
@@ -247,20 +249,20 @@ def narrows(mode: str) -> bool:
 
 
 def free_bytes(device):
-    """Bytes this process could still allocate on ``device``, or None off CUDA.
+    """Bytes this process could still allocate on ``device``, or None off CUDA/XPU.
 
     The driver's free memory plus what the caching allocator holds unused, and
     no more than a per-process memory fraction allows when one is set.
     """
-    if getattr(device, "type", None) != "cuda":
+    if not devices.is_accelerator(device):
         return None
     try:
-        import torch
-
-        free, total = torch.cuda.mem_get_info(device)
-        allocated = torch.cuda.memory_allocated(device)
-        available = free + torch.cuda.memory_reserved(device) - allocated
-        getter = getattr(torch.cuda.memory, "get_per_process_memory_fraction", None)
+        module = devices.accelerator(device)
+        free, total = devices.mem_get_info(device)
+        allocated = module.memory_allocated(device)
+        available = free + module.memory_reserved(device) - allocated
+        getter = getattr(getattr(module, "memory", None),
+                         "get_per_process_memory_fraction", None)
         if getter is not None:
             fraction = float(getter(device))
             if fraction < 1.0:
@@ -422,8 +424,10 @@ def _staging(device):
     held = _STAGING.get(device)
     if held is None:
         with torch.inference_mode(False):
+            stream = (torch.xpu.Stream(device) if device.type == "xpu"
+                      else torch.cuda.Stream(device))
             held = ([torch.empty(STAGE_BYTES, dtype=torch.uint8, pin_memory=True)
-                     for _ in range(2)], torch.cuda.Stream(device))
+                     for _ in range(2)], stream)
         _STAGING[device] = held
     return held
 
@@ -440,21 +444,27 @@ def _to_card(tensors, device) -> list:
     the background while the next buffer fills.
 
     The bytes are the bytes: a test checks the copies against the originals.
-    A tensor that is not contiguous, and every tensor when the device is not
-    CUDA, goes the ordinary way.
+    A tensor that is not contiguous, and every tensor when the device is
+    neither CUDA nor XPU, goes the ordinary way.
+
+    Address order is file order for the mapped checkpoint views the loader
+    leaves behind, so a cold file is read straight through instead of once per
+    parameter in model order, which jumps the readahead window around.
     """
     import torch
 
-    if getattr(device, "type", None) != "cuda":
+    if getattr(device, "type", None) not in ("cuda", "xpu"):
         return [tensor.to(device) for tensor in tensors]
+    side = torch.xpu if device.type == "xpu" else torch.cuda
     buffers, stream = _staging(device)
-    stream.wait_stream(torch.cuda.current_stream(device))
+    stream.wait_stream(side.current_stream(device))
     pending = [None, None]
     slot = 0
-    copies = []
-    for tensor in tensors:
+    copies = [None] * len(tensors)
+    for index in sorted(range(len(tensors)), key=lambda i: tensors[i].data_ptr()):
+        tensor = tensors[index]
         if not tensor.is_contiguous():
-            copies.append(tensor.to(device))
+            copies[index] = tensor.to(device)
             continue
         copy = torch.empty(tensor.shape, dtype=tensor.dtype, device=device)
         source = tensor.reshape(-1).view(torch.uint8)
@@ -464,12 +474,12 @@ def _to_card(tensors, device) -> list:
             if pending[slot] is not None:
                 pending[slot].synchronize()
             buffers[slot][:count].copy_(source[start:start + count])
-            with torch.cuda.stream(stream):
+            with side.stream(stream):
                 target[start:start + count].copy_(buffers[slot][:count], non_blocking=True)
-                pending[slot] = torch.cuda.Event()
+                pending[slot] = side.Event()
                 pending[slot].record(stream)
             slot ^= 1
-        copies.append(copy)
+        copies[index] = copy
     stream.synchronize()
     return copies
 
@@ -639,8 +649,8 @@ class Placement:
             del slots
             self.lora.folded.pop(half, None)
             self.lora.touched.pop(half, None)
-            if self.device.type == "cuda":
-                torch.cuda.empty_cache()
+            if devices.is_accelerator(self.device):
+                devices.empty_cache(self.device)
         return time.perf_counter() - start, moved, copied
 
     def cycle(self, half: str, homes: bool = True) -> None:
@@ -845,7 +855,7 @@ def guarded(models, stage: str, call):
     log.warning("[yue2_comfy.placement] %s ran out of VRAM; running it again with only "
                 "the half it needs on the card", stage)
     gc.collect()
-    torch.cuda.empty_cache()
+    devices.empty_cache()
     try:
         return call(ON)
     except memory_error as error:

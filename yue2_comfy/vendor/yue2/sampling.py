@@ -9,6 +9,8 @@ def synchronize(device):
     device = torch.device(device)
     if device.type == "cuda":
         torch.cuda.synchronize(device)
+    elif device.type == "xpu":
+        torch.xpu.synchronize(device)
     elif device.type == "mps":
         torch.mps.synchronize()
 
@@ -68,7 +70,7 @@ def generate_tokens(model, prefix, sampling, seed, phase, negative=None, cfg_sca
     if cancelled is not None and cancelled():
         raise InterruptedError("Cancelled before prefill")
     # The two stages deliberately reset their request-local seed, matching the preset.
-    rng_device = device if device.type in {"cpu", "cuda"} else torch.device("cpu")
+    rng_device = device if device.type in {"cpu", "cuda", "xpu"} else torch.device("cpu")
     generator = torch.Generator(device=rng_device).manual_seed(seed)
     config = model.config
 
@@ -83,7 +85,7 @@ def generate_tokens(model, prefix, sampling, seed, phase, negative=None, cfg_sca
 
     graph = None
     positive_cache = negative_cache = None
-    graph_enabled = use_cuda_graph and device.type == "cuda" and not getattr(model, "_yue2_fp8_originals", {})
+    graph_enabled = use_cuda_graph and device.type in ("cuda", "xpu") and not getattr(model, "_yue2_fp8_originals", {})
     synchronize(device)
     start = time.perf_counter()
     try:
@@ -143,10 +145,10 @@ def generate_tokens(model, prefix, sampling, seed, phase, negative=None, cfg_sca
                   "ttft_seconds": first, "output_tokens": count, "content_tokens": len(history),
                   "output_tps": count / seconds, "prefix_tokens": len(prefix),
                   "cfg_branches": 1 if cfg_scale == 1 else 2,
-                  "execution": "cuda_graph" if graph is not None else "eager",
+                  "execution": ("cuda_graph" if device.type == "cuda" else "xpu_graph") if graph is not None else "eager",
                   "attention": graph.attention_backend if graph is not None else "sdpa"}
         if use_cuda_graph and not graph_enabled:
-            timing["graph_fallback_reason"] = "fp8_not_graph_validated" if getattr(model, "_yue2_fp8_originals", {}) else "non_cuda_device"
+            timing["graph_fallback_reason"] = "fp8_not_graph_validated" if getattr(model, "_yue2_fp8_originals", {}) else "non_graph_device"
         return history, timing, not eos
     finally:
         if graph is not None:
