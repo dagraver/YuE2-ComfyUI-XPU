@@ -5,6 +5,12 @@ the ComfyUI nodes for [YuE2-3B](https://huggingface.co/m-a-p/YuE2-3B). A style
 description and lyrics go in; a readable score and a complete 48 kHz stereo
 song come out, generated entirely on your own machine.
 
+**Attribution:** the original project, code and documentation are by
+[pytraveler](https://github.com/pytraveler) and the upstream contributors. This
+repository is a fork; the upstream Apache-2.0 licence and
+[NOTICE](NOTICE.md) are kept. The XPU-specific changes and this README's XPU
+notes are the fork's own.
+
 This fork tracks upstream 0.19.1 and adds native Intel XPU support. It is tested
 on an Intel Arc Pro B70 with `torch 2.14.0+xpu`, oneAPI 2026.1 and the `xe`
 kernel driver on Linux; the same device layer also offers Arc B50 and other XPU
