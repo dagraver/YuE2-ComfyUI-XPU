@@ -136,6 +136,12 @@ If `tiktoken` is missing the node says so, with the right pip line for the
 interpreter ComfyUI is actually running on -- which is not the one a bare
 `pip install` would reach in a portable build.
 
+A large checkpoint is read into ordinary RAM when the machine has room for the
+file and a 4 GiB margin, which avoids mapped page faults that some kernels make
+pathologically slow. With less RAM it stays mapped. Either choice can be forced:
+ComfyUI's `--disable-mmap`, or `YUE2_DISABLE_MMAP=1` when the pack runs outside
+ComfyUI, reads it into RAM; `YUE2_DISABLE_MMAP=0` keeps the mapping.
+
 ## Install
 
 Clone into `ComfyUI/custom_nodes/` and install the requirement into the same

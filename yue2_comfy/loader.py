@@ -87,14 +87,86 @@ def tensor_names(path: str) -> list:
     return [key for key in read_header(path) if key != "__metadata__"]
 
 
+BUFFER_FILE_BYTES = 2 * 1024 ** 3
+"""At or above this size, a checkpoint is read into RAM when there is room.
+
+Below it the mapping is cheap enough that the copy is not worth the memory; a
+decoder of half a gigabyte is the case this leaves alone.
+"""
+
+BUFFER_RAM_MARGIN = 4 * 1024 ** 3
+"""Free RAM to leave beside a buffered checkpoint, for the rest of ComfyUI."""
+
+
+def _available_ram():
+    """Bytes this process could still allocate, or None where the platform cannot say."""
+    try:
+        with open("/proc/meminfo", "r", encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, IndexError, ValueError):
+        log.debug("[yue2_comfy.loader] no MemAvailable to read", exc_info=True)
+    return None
+
+
+def _buffer_this(path: str) -> bool:
+    """Whether a file is large enough, and RAM roomy enough, to read it into RAM.
+
+    A kernel can make mapped page faults slow enough to turn a cold model load
+    into minutes; ordinary reads go through the kernel's readahead instead.
+    The trade is the file's size in RAM, so a machine without room keeps the
+    mapping.
+    """
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return False
+    if size < BUFFER_FILE_BYTES:
+        return False
+    available = _available_ram()
+    return available is not None and available >= size + BUFFER_RAM_MARGIN
+
+
+def mmap_disabled(path: str = "") -> bool:
+    """Whether to return ordinary CPU tensors rather than views of a mapped file.
+
+    ComfyUI's ``--disable-mmap`` is the switch its own loader uses when a
+    kernel's page-fault path is pathologically slow; ``YUE2_DISABLE_MMAP``
+    gives the pack the same switch when it runs outside ComfyUI. Either one
+    wins outright, including a ``YUE2_DISABLE_MMAP=0`` that forces the mapping
+    back on. With neither set, a large checkpoint is buffered when RAM has room
+    for it and a margin, which avoids the slow mapping on machines that can
+    afford the copy and leaves the mapping alone on machines that cannot.
+    """
+    choice = os.environ.get("YUE2_DISABLE_MMAP")
+    if choice is not None:
+        return choice.strip().lower() not in ("", "0", "false", "no", "off")
+    try:
+        from comfy import cli_args
+
+        if bool(getattr(cli_args.args, "disable_mmap", False)):
+            return True
+    except Exception:
+        log.debug("[yue2_comfy.loader] no ComfyUI mmap choice to read", exc_info=True)
+    return _buffer_this(path) if path else False
+
+
 def _read_state(path: str, prefix: str = "") -> dict:
     """Tensors from one file, on the CPU, optionally only those under a prefix.
 
-    Nothing is read here. safetensors maps the file and hands back views of
-    the mapping: seven gigabytes come back in a hundredth of a second, measured
-    on 2026-09-18, and the bytes are read when something first touches them --
-    for the backbone, when a half goes to the card. ``placement`` counts on
-    that, and keeps those views to put back when a half leaves the card.
+    With mmap on, nothing is read here. safetensors maps the file and hands
+    back views of the mapping: seven gigabytes come back in a hundredth of a
+    second, measured on 2026-09-18, and the bytes are read when something first
+    touches them -- for the backbone, when a half goes to the card.
+    ``placement`` counts on that, and keeps those views to put back when a half
+    leaves the card.
+
+    With mmap off, each tensor is copied into ordinary RAM once. That is the
+    same switch ComfyUI's own loader offers, and it exists because a kernel can
+    make mapped page faults slow enough to turn a model load into minutes; see
+    ``mmap_disabled``. The caller asks ``mmap_disabled`` too, so ``placement``
+    copies a half to the CPU instead of assuming the file still holds it.
     """
     try:
         from safetensors import safe_open
@@ -104,11 +176,15 @@ def _read_state(path: str, prefix: str = "") -> dict:
             "something has gone wrong with the install.\n\n"
             + install_command("safetensors")
         ) from error
+    mapped = not mmap_disabled(path)
+    if not mapped:
+        log.info("[yue2_comfy.loader] reading %s without mmap", os.path.basename(path))
     state = {}
     with safe_open(path, framework="pt", device="cpu") as handle:
         for key in handle.keys():
             if key.startswith(prefix):
-                state[key] = handle.get_tensor(key)
+                tensor = handle.get_tensor(key)
+                state[key] = tensor if mapped else tensor.to(device="cpu", copy=True)
     return state
 
 
@@ -238,6 +314,7 @@ def load_repack(path: str, device, variant: str = "standard", progress=None,
     if progress is not None:
         progress.text("Reading the repacked checkpoint ({:.2f} GB)".format(
             os.path.getsize(path) / 1024 ** 3))
+    mapped = not mmap_disabled(path)
     state = _read_state(path)
 
     if quantized:
@@ -248,7 +325,8 @@ def load_repack(path: str, device, variant: str = "standard", progress=None,
 
     if progress is not None:
         progress.text("Rebuilding the {}-layer backbone".format(depth))
-    lm = _build_lm(repack.lm_state(state), settings, device, file_backed=not quantized)
+    lm = _build_lm(repack.lm_state(state), settings, device,
+                   file_backed=mapped and not quantized)
     log.info("[yue2_comfy.loader] LM: rebuilt %d layers from the repack at %s", depth, path)
 
     if decoder_path:
@@ -274,10 +352,11 @@ def load_repack(path: str, device, variant: str = "standard", progress=None,
 def load_lm(weights_path: str, device):
     """The 3B mixture-of-transformers backbone, in the dtype the file carries.
 
-    Built on the meta device so that no CPU copy of seven gigabytes is ever
-    allocated, then filled with assign=True, which hands the mapped tensors
-    straight to the parameters. The weights are already BF16 in the file, so
-    nothing is cast and nothing is chosen for the user.
+    Built on the meta device, then filled with assign=True, which with mmap on
+    hands the mapped tensors straight to the parameters. With mmap disabled
+    the state is already ordinary RAM and nothing is mapped. The weights are
+    already BF16 in the file, so nothing is cast and nothing is chosen for the
+    user.
 
     Only the modules both stages share go to the card here. Each half follows
     when a stage asks for it, which is what placement.py is for.
@@ -289,11 +368,12 @@ def load_lm(weights_path: str, device):
     config = YuE2Config(**_config_dict(weights_path))
     with torch.device("meta"):
         model = YuE2ForCausalLM(config)
+    mapped = not mmap_disabled(weights_path)
     state = _read_state(weights_path)
     model.load_state_dict(state, strict=True, assign=True)
     log.info("[yue2_comfy.loader] LM: %d tensors from %s", len(state), weights_path)
     model.eval().requires_grad_(False)
-    return placement.load(model, device, file_backed=True)
+    return placement.load(model, device, file_backed=mapped)
 
 
 def load_vae(weights_path: str, variant: str = "standard"):
