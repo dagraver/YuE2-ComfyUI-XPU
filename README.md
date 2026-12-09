@@ -1,14 +1,24 @@
-# YuE2 for ComfyUI
+# YuE2 XPU for ComfyUI
 
-ComfyUI nodes for [YuE2-3B](https://huggingface.co/m-a-p/YuE2-3B). A style
+Intel XPU port of [YuE2-ComfyUI](https://github.com/pytraveler/YuE2-ComfyUI),
+the ComfyUI nodes for [YuE2-3B](https://huggingface.co/m-a-p/YuE2-3B). A style
 description and lyrics go in; a readable score and a complete 48 kHz stereo
 song come out, generated entirely on your own machine.
 
-[Russian version](README_RU.md) | [Chinese version](README_ZH.md) | [Changelog](CHANGELOG.md)
+This fork tracks upstream 0.19.1 and adds native Intel XPU support. It is tested
+on an Intel Arc Pro B70 with `torch 2.14.0+xpu`, oneAPI 2026.1 and the `xe`
+kernel driver on Linux; the same device layer also offers Arc B50 and other XPU
+cards that torch exposes.
+
+[Upstream project](https://github.com/pytraveler/YuE2-ComfyUI) |
+[Changelog](CHANGELOG.md) |
+[Russian version (upstream)](README_RU.md) |
+[Chinese version (upstream)](README_ZH.md)
 
 <p align="center">
-  <a href="https://github.com/pytraveler/YuE2-ComfyUI/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/pytraveler/YuE2-ComfyUI?display_name=tag"></a>
+  <a href="https://github.com/dagraver/YuE2-ComfyUI-XPU/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/dagraver/YuE2-ComfyUI-XPU?display_name=tag"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-blue"></a>
+  <img alt="Intel XPU" src="https://img.shields.io/badge/Intel-XPU-0071C5?logo=intel&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white">
   <a href="https://huggingface.co/m-a-p/YuE2-3B"><img alt="YuE2-3B" src="https://img.shields.io/badge/%F0%9F%A4%97-YuE2--3B-yellow"></a>
   <a href="https://huggingface.co/m-a-p/YuE2-Vae"><img alt="YuE2-Vae" src="https://img.shields.io/badge/%F0%9F%A4%97-YuE2--Vae-yellow"></a>
@@ -18,8 +28,47 @@ song come out, generated entirely on your own machine.
 ![YuE2 Generate Song in ComfyUI: on the left a text node with Russian lyrics tagged [Verse], [Chorus] and [Outro], wired into the lyrics input; in the middle the node with its seed, the Edit song... button and the song summary -- Russian, 76 BPM, male rap vocal and breathy female voice, then rap, heavy bass, hip hop beat, rhythmic punchy melody, staccato flow, and lyrics from manual song style -- above the caption 75 seconds of audio; on the right Save Audio with the finished 1:15 track](docs/node_song_gen.png)
 
 *The style is set on the node and the lyrics arrive through a wire from a plain
-text node; the summary shows both. 75 seconds of song, and the node ran for
-40.2 s on an RTX 5090.*
+text node; the summary shows both. On an Arc Pro B70 a 30-second song completes
+in about 21 seconds with the XPU graph and `sdpa` attention.*
+
+> **XPU port.** This README describes the Intel XPU fork. The long-form
+> measurement notes inherited from upstream are kept where they explain model
+> behaviour; XPU timings and the port's measured numbers are below.
+
+## XPU status
+
+- **Devices:** `auto` follows ComfyUI; `xpu:0`, `xpu:1`, ... select an Intel
+  card directly; `cpu` still works.
+- **Decode graph:** the score, performance, ASR and Whisper token loops are
+  captured with `torch.xpu.XPUGraph` and replayed between tokens.
+- **Attention:** use `sdpa`, which is the default. `fast` and `flash` are CUDA
+  kernels and are refused on XPU with a message rather than failing mid-song.
+- **Memory:** offload, free-VRAM checks, OOM retry, unload and the INT8
+  `low_vram` path are XPU-aware. The stream graph keeps upstream's fixed
+  capacity and never re-records mid-song.
+- **Checkpoint loading:** large checkpoints are read into RAM when there is
+  room, avoiding kernels whose mapped page faults load at ~1 MiB/s.
+  `--disable-mmap` or `YUE2_DISABLE_MMAP=1` forces buffered reads;
+  `YUE2_DISABLE_MMAP=0` forces the mapping.
+- **Writer:** `YuE2 Write Song` uses a SYCL or Vulkan llama.cpp build on XPU,
+  not a CUDA build.
+
+Measured on an Arc Pro B70 (32 GB, `torch 2.14.0+xpu`):
+
+| Run | Result |
+|---|---|
+| 30-second song | 20.7 s in the node, 25 s end to end; 750 semantic tokens at 95.2 tok/s, `xpu_graph`, `sdpa` |
+| 30-second cover | 35 s end to end for transcription and song; Qwen3-ASR hears it in 1.2 s, all three models on `xpu:0` |
+| Checkpoint load, warm | 0.6 s |
+| Checkpoint load, cold | 4.8 s |
+| Half moved to the card | 0.3-0.6 s |
+
+A 62.8-second song ran in 33.5 s at 90.6 tok/s. Your numbers depend on the
+card, the writer model and how much of the model is offloaded.
+
+> **CUDA is not the target of this fork.** The code keeps its CUDA paths, but
+> `cuda:N`, `fast`, `flash` and the CUDA-specific notes below are upstream
+> history here; on Intel hardware use `auto`/`xpu:N` and `sdpa`.
 
 ```text
   style:  "warm piano pop, expressive female voice, 88 BPM"
@@ -100,10 +149,11 @@ See [YuE2 Edit Track](#yue2-edit-track).
 
 If this pack is useful to you, a star on GitHub helps other people find it. Bug
 reports are just as welcome, and so are songs that came out wrong: they go in
-[Issues](https://github.com/pytraveler/YuE2-ComfyUI/issues).
+[Issues](https://github.com/dagraver/YuE2-ComfyUI-XPU/issues).
 
 ## Contents
 
+- [XPU status](#xpu-status)
 - [What you need before installing](#what-you-need-before-installing)
 - [Install](#install)
 - [Example workflows](#example-workflows)
@@ -127,7 +177,8 @@ reports are just as welcome, and so are songs that came out wrong: they go in
 
 | Resource | Requirement |
 |---|---|
-| GPU | An NVIDIA RTX 30 series (Ampere) or newer, or an Intel GPU on a torch built for XPU. RTX 20 and GTX 16 cards have no BF16 in hardware, so the last stage runs in FP16 on them, which renders as exactly as BF16 or more so; how fast it is there is not measured yet, and `fast` and `flash` do not run on them. Those two are CUDA kernels, so on an Intel card leave `attention_backend` at `sdpa`. CPU works and is roughly an hour per song |
+| GPU | An Intel Arc GPU (B50, B70 and other Battlemage cards; other XPU devices work where torch supports them) on a PyTorch build with XPU, such as `torch 2.14.0+xpu`. Use `sdpa` attention; `fast` and `flash` are CUDA kernels and are not available. CPU works and is roughly an hour per song |
+| Driver | Linux with the `xe` kernel driver and a matching oneAPI/Level-Zero runtime. `ZE_AFFINITY_MASK=0` selects the first card, `=1` the second; `ONEAPI_DEVICE_SELECTOR=level_zero:N` also works when the whole process should see one card. Masking at the driver level is what this fork's launch scripts use on a two-card machine |
 | VRAM | **~4.4 GiB** for a 40-second song and **~4.5 GiB** for a four-minute one, with only the half of the model each stage needs on the card, or **~3.1 GiB** for either with `low_vram` on. A card with room to spare keeps the whole model on it and uses about 10 GiB for either. See `offload` in [YuE2 Options](#yue2-options). `YuE2 Transcribe` peaks at 1.9 GiB, and at 5.5 GiB while it recognises the words of a four-minute song, 3.5 with `low_vram`; Whisper, which hears them a second time, at 1.7 GiB. Separating the voice, with `vocals_only` or `YuE2 Vocals Only`, peaks at 2.5 GiB. An edit in `YuE2 Edit Track` peaks no higher than singing the song did |
 | Disk | **7.26 GB**, as one file or as three. The INT8 build is 3.69 GB. `YuE2 Write Song` adds 2.55 GB unless you already have a GGUF, plus 32 MB of llama.cpp binaries if `llama-cpp-python` is not installed. `YuE2 Transcribe` adds 1.29 GB, 3.80 GB more once it recognises words, and 1.62 GB for a second hearing. `vocals_only`, `YuE2 Vocals Only` and `YuE2 Edit Track` add 0.85 GB, and new words in `YuE2 Edit Track` 1.84 GB for the word aligner and the 3.80 GB speech model. Songs the pack remembers take up to 4 GiB in ComfyUI's user folder, 8 with their sounds kept |
 | Packages | `tiktoken`, which ComfyUI does not ship. It is the only thing this pack adds; `requests`, which the downloader uses, is already in every ComfyUI install. `llama-cpp-python` is optional -- `YuE2 Write Song` uses it when it is there and official llama.cpp binaries when it is not |
@@ -149,11 +200,12 @@ Python environment ComfyUI runs on:
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone https://github.com/pytraveler/YuE2-ComfyUI
+git clone https://github.com/dagraver/YuE2-ComfyUI-XPU
 ```
 
-Then restart ComfyUI. Python caches imports, so an edit to this pack is never
-live until the server restarts.
+Use the ComfyUI environment whose PyTorch has XPU support (`torch 2.14.0+xpu`
+or newer). Then restart ComfyUI. Python caches imports, so an edit to this pack
+is never live until the server restarts.
 
 ## Example workflows
 
@@ -653,12 +705,11 @@ needs:
 | Gemma 4 26B-A4B Q6_K | 21.58 GB | ~24 GB VRAM | mixture of experts |
 
 All are unsloth's quants under Apache-2.0. The sizes are in the gigabytes the
-progress bar counts, 2^30 bytes. The card was measured on an RTX 5090 at the
-writer's 8192-token context for the 4B, the Qwen3.6-27B and the 26B-A4B Q6, and
-is estimated from the size for the rest. At the same context the 4B wrote 146
-tokens a second, the Qwen3.6-27B 42, and the 26B-A4B Q6 215: a mixture of
-experts works only a few billion of its weights per token, so it answers faster
-than the 4B.
+progress bar counts, 2^30 bytes. The VRAM figures are for the writer's
+8192-token context; the larger models need a B70-class card. Throughput depends
+on the llama.cpp backend, so use a SYCL or Vulkan build on Intel hardware. A
+mixture-of-experts model such as Gemma 4 26B-A4B runs only a few billion of its
+weights per token, so it can answer faster than a larger dense model.
 
 A model that is not on disk downloads on the first run that picks it, into the
 first `LLM` folder ComfyUI knows -- `models/LLM`, or one named in
@@ -751,10 +802,21 @@ slower per song and no worse at writing. The wheel is not a dependency because
 on Windows it usually builds from source, and half an hour with a compiler is a
 poor price for one optional node.
 
+On Intel hardware the wheel has to be the **Vulkan** build:
+
+```bash
+pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/vulkan
+```
+
+or a **SYCL** build compiled by hand, since no SYCL wheel is published. A plain
+`pip install` is a CPU build, and the pack would use it and write on the
+processor. The official llama.cpp binaries the pack otherwise fetches include a
+Vulkan build that uses an Arc card through the same driver.
+
 An llama.cpp you already have is used as it is, and is looked for in this order:
 `YUE2_LLAMA_BIN`, a path written into `llama_bin.txt` in ComfyUI's user folder,
-the runtime this pack unpacked, then `PATH`. The two named ones are also the way
-to a CUDA llama.cpp on Linux, where upstream publishes no CUDA archive at all.
+the runtime this pack unpacked, then `PATH`. `YUE2_LLAMA_BIN` is also how this
+fork points at a locally built SYCL `llama-completion` so nothing is downloaded.
 Setting `download` to `off` in `YuE2 Options` stops the runtime download too,
 and then the node prints the archive links and the folder to unpack them into.
 
@@ -944,9 +1006,10 @@ The second row holds the duet above: 1.237 off, written down in English, and
 languages the model took no word from Whisper, and the seed moved the
 numbers by a few words at most.
 
-It costs 1.62 GB of weights once and 10 to 17 seconds a run on an RTX 5090:
-Whisper hears a song in one or two seconds, and the rest is the language model
-choosing, which then lays the words out without loading again. The model decides
+It costs 1.62 GB of weights once. Whisper hears a song in one or two seconds,
+and the rest is the language model choosing, which then lays the words out
+without loading again; on XPU the speed of that part depends on the llama.cpp
+backend. The model decides
 how much is mended. With Qwen3.6-27B the real songs came to 0.094. Gemma 4
 26B-A4B, which runs only 4B of its weights for each word, took a run 11 seconds
 against the 27B's 28 once the recording had been heard, brought the real songs
@@ -978,8 +1041,8 @@ says whether the node sends on its own lyrics or the edit.
 
 **Measured.** The transcriber is this pack's own implementation of SheetSage2,
 checked against ComfyUI master's: the same tokens and the same ABC to the byte
-on six songs, 1.1 to 10.4 s a song on an RTX 5090, and a peak of 1.9 GiB where
-master's reaches 16.5. Only the names of keys and chords differ, on purpose:
+on six songs, 1.1 to 10.4 s a song in upstream measurements, and a peak of
+1.9 GiB where master's reaches 16.5. Only the names of keys and chords differ, on purpose:
 they follow the key, as m-a-p's own SheetSage2 has named them since
 2026-09-21 -- B-flat minor with E-flat minor and G-flat in it, where the
 model's vocabulary, and master, say A-sharp minor, D-sharp minor and F-sharp.
@@ -989,9 +1052,10 @@ E and B (see the 0.9.3 changelog). On songs this pack sang, the vocal line came 
 note F1 of 0.96 to 0.99 counted in beats, and on three real tracks covered with
 `cot` at `melody`, 95 to 97 percent of the melody's pitch order survived. Those
 are clean mixes; on an arbitrary recording, expect the vocal F1 of 82.5 percent
-that the model card reports for RWC-Pop. Recognition runs its decoding step as a
-CUDA graph, and inside ComfyUI it heard a 190-second song in 5.2 s. Whisper is
-the pack's own implementation too, checked against transformers 5.8: every
+that the model card reports for RWC-Pop. Recognition runs its decoding step as
+an XPU graph on this fork; the 30-second cover's ASR heard it in 1.2 s on an Arc
+Pro B70. Whisper is the pack's own implementation too, checked against
+transformers 5.8: every
 thirty seconds both decoded greedily from the same point gave the same tokens,
 78 of 78, and fourteen songs took 8.9 s here and 41.8 s there.
 
@@ -1170,8 +1234,8 @@ clean. "No instruments" changed nothing, and "a cappella rap" got a beat.
 
 The separator is Mel-Band RoFormer, Kimberley Jensen's vocal model, run by this
 pack's own implementation. Its numbers are those of the reference code the
-model was trained with, to the last bit in float32. A three-minute song takes
-about 7 seconds on an RTX 5090, at a peak of 2.5 GiB. The words survive it:
+model was trained with, to the last bit in float32. Separation peaks at about
+2.5 GiB on a three-minute song. The words survive it:
 heard back by a speech model over 72 songs, 91 percent of the lyrics came
 through in order both in the separated voice and in the full song. The model is
 downloaded on first use, 0.85 GB under MIT; see
@@ -1458,8 +1522,8 @@ decode away.*
 The listening models are unloaded after the run unless `keep_model_loaded` is
 on, and Unload Models releases them, the takes of the session included.
 
-**Measured** through the node on an RTX 5090, on a four-minute song: a retake of
-a few bars in about 10 seconds, a cut in 7, a move in 19, a new ending in 11,
+**Measured** through the node in upstream measurements, on a four-minute song:
+a retake of a few bars in about 10 seconds, a cut in 7, a move in 19, a new ending in 11,
 against about a hundred seconds to sing the song again. Another style costs a
 song sung again as far as the selection, 31 to 49 seconds for the whole of a
 song of two to two and a half minutes, and 13 to 16 more for the seams: two takes of both choruses
@@ -1534,8 +1598,8 @@ cannot be folded, turns its line red and stops the run before anything loads,
 naming the file.
 
 **What it costs.** The adapters are folded into the weights when a half arrives
-on the card, once per stage: 0.12 to 0.47 seconds a half on an RTX 5090,
-including reading the file, and about 0.15 GiB while it happens. After that the
+on the card, once per stage: a fraction of a second a half, including reading
+the file, and about 0.15 GiB while it happens. After that the
 song runs at the speed of one without adapters, because there is nothing left
 to add per token. With `low_vram` the rows are packed to INT8 and cannot be
 folded into, so the adapters ride beside them as factors instead, which costs 6
@@ -1600,25 +1664,18 @@ when this node is not on the graph at all.
   numbers. `rs_x3_v1`, `rs_x3_v2`, `rs_x3_v3.1` and `rs_x3_v3.2` select Ruach
   Studio's optional FP32 decoders. Each needs its own 803 MB file.
 - `device`, `keep_model_loaded` -- where the model runs and whether it stays
-  resident between runs. The list offers `auto`, one entry per visible card and
-  `cpu`: `cuda:0`, `cuda:1` and so on on an NVIDIA build, `xpu:0`, `xpu:1` on
-  an Intel one. `auto` follows ComfyUI, which is also what to leave it at when
-  ComfyUI was itself pinned to a card with `--cuda-device`, `ONEAPI_DEVICE_SELECTOR`
-  or `ZE_AFFINITY_MASK`. An Intel card records the same fixed-shape decode graph
-  between tokens, on `torch.xpu.XPUGraph`.
+  resident between runs. The list offers `auto`, one entry per visible card
+  (`xpu:0`, `xpu:1`, ...) and `cpu`. `auto` follows ComfyUI, which is also what
+  to leave it at when ComfyUI was pinned to a card with `ZE_AFFINITY_MASK` or
+  `ONEAPI_DEVICE_SELECTOR`. An XPU card records the same fixed-shape decode
+  graph between tokens, on `torch.xpu.XPUGraph`.
 - `attention_backend` -- the attention kernel for writing the score and
-  singing it. `sdpa`, the default, is torch's own; `fast` splits the attention
-  over torch's efficient kernel and needs nothing installed; `flash` uses
-  flash-attn's kernel and needs the `flash-attn` package in the Python ComfyUI
-  runs on, which the pack does not install. Tokens a second of the performance
-  on an RTX 5090: 103, 130 and 152, and in one user's ComfyUI a song took 68
-  seconds on `fast` against 95 on `sdpa`. Each repeats a seed to the bit and
-  each sings a given seed its own way; see
-  [Reproducibility](#reproducibility). A workflow saved with the old `cudnn`
-  runs as `fast`. `fast` and `flash` are CUDA kernels and need an RTX 30 card
-  or newer; on an older one, and on an Intel card, the node stops at once and
-  says to choose `sdpa`. On an Intel card `sdpa` is the normal choice and runs
-  the token loops through the XPU graph.
+  singing it. On XPU use `sdpa`, the default: torch's XPU build answers it with
+  oneDNN's fused kernel, grouped-query attention included. `fast` and `flash`
+  are CUDA kernels and are refused on XPU with a message rather than failing
+  mid-song; they remain available on CUDA machines. A workflow saved with the
+  old `cudnn` choice is read as `fast`, so set it to `sdpa` before running it
+  on XPU. The token loops run through the XPU graph.
 - `download`, `quantization` -- where the weights come from when they are not
   on the machine yet, and which build to fetch. See
   [Where the weights go](#where-the-weights-go).
@@ -1633,7 +1690,7 @@ when this node is not on the graph at all.
   default, moves a half off only when a stage would not fit beside it. The score,
   the notes and the words are identical in every mode, and so is the audio file
   as long as the decode has the same room to work in: on a card so full that
-  cuDNN picks a cheaper convolution, the last stage renders a hair differently,
+  the convolution kernel changes, the last stage renders a hair differently,
   measured 92 dB below the song itself. Measured, `on` took a 40-second
   song from 9.81 GiB to 4.43 and a four-minute one from 9.95 GiB to 4.50, and
   gave a second or two back rather than costing one.
@@ -1734,8 +1791,8 @@ An options node connected to `YuE2 Render Plan` overrides what the plan carried
 was told before it wrote the score, so changing it at the render would sing one
 score under the instructions written for another.
 
-**Measured**, on an RTX 5090, two lines of lyrics and a 40-second ceiling: the
-whole run took 8.9 s, of which the score was 2.2 s. Four scores cost 8.8 s
+**Measured** in upstream runs, with two lines of lyrics and a 40-second ceiling:
+the whole run took 8.9 s, of which the score was 2.2 s. Four scores cost 8.8 s
 against 35.7 s for four songs. The saving grows with length, because it is the
 singing that gets longer and the score that stays much the same.
 
@@ -1771,7 +1828,7 @@ score. What a low ceiling costs is the time spent writing bars that will not be
 sung: 8 seconds, on a 124-second score sung for 30.
 
 The ceiling is not a free parameter. It sizes the static KV cache and the
-captured CUDA graph, which changes the order the attention reduction runs in,
+captured XPU graph, which changes the order the attention reduction runs in,
 so the same seed and the same lyrics under two different ceilings give two
 different songs. Measured on this pack: ceilings of 40 and 90 seconds agree for
 79 tokens and diverge at the 80th, while 90 and 180 agree to the last token.
@@ -1831,17 +1888,15 @@ The same seed with the same settings gives the same song, byte for byte. This
 holds because the pack pins the attention kernel of every stage rather than
 letting torch pick one per call.
 
-"The same settings" includes `attention_backend`. `sdpa`, `fast` and `flash`
-each repeat a seed to the bit, within one process and between processes, and
-each sings a given seed its own way, because they add up the same numbers in a
-different order; the words come out as clearly from any of them. The `cudnn`
-choice of earlier versions did not repeat -- its kernel raced, and two to four
-steps in four hundred came out differently -- so it is gone, and a workflow that
-still names it runs as `fast`.
+"The same settings" includes `attention_backend`. On XPU only `sdpa` runs; it
+repeats a seed to the bit, within one process and between processes. The old
+`cudnn` choice is read as `fast`, which this fork refuses on XPU, so set an old
+workflow to `sdpa` before running it.
 
-Since 0.9.0 the acoustic stage runs on cuDNN's attention, which repeats to the
-bit and is faster. A seed kept from 0.8 gives the same score and the same
-performance, and a sound 20 to 40 dB below the song apart from the old one.
+The acoustic stage uses the XPU SDPA path under the pack's deterministic math
+settings. A seed kept from an older build can render differently where the
+acoustic kernel changed, as the upstream changelog notes for its own kernels;
+the score and performance tokens are unchanged.
 
 "The same settings" also includes `max_seconds` and the exact text of the
 lyrics, capitalisation included, for the reasons above.
