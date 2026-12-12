@@ -11,7 +11,7 @@ repository is a fork; the upstream Apache-2.0 licence and
 [NOTICE](NOTICE.md) are kept. The XPU-specific changes and this README's XPU
 notes are the fork's own.
 
-This fork tracks upstream 0.19.1 and adds native Intel XPU support. It is tested
+This fork tracks upstream 0.19.2 and adds native Intel XPU support. It is tested
 on an Intel Arc Pro B70 with `torch 2.14.0+xpu`, oneAPI 2026.1 and the `xe`
 kernel driver on Linux; the same device layer also offers Arc B50 and other XPU
 cards that torch exposes.
@@ -63,7 +63,7 @@ Measured on an Arc Pro B70 (32 GB, `torch 2.14.0+xpu`):
 
 | Run | Result |
 |---|---|
-| 30-second song | 20.7 s in the node, 25 s end to end; 750 semantic tokens at 95.2 tok/s, `xpu_graph`, `sdpa` |
+| 30-second song | 21 s in the node, 25 s end to end; 750 semantic tokens at 88-95 tok/s, `xpu_graph`, `sdpa` |
 | 30-second cover | 35 s end to end for transcription and song; Qwen3-ASR hears it in 1.2 s, all three models on `xpu:0` |
 | Checkpoint load, warm | 0.6 s |
 | Checkpoint load, cold | 4.8 s |
