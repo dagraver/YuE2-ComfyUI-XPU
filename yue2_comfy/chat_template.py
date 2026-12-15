@@ -26,7 +26,28 @@ class TemplateError(RuntimeError):
 
 
 def _environment():
+    from jinja2 import nodes
+    from jinja2.ext import Extension
     from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+    class GenerationExtension(Extension):
+        """Treat ``{% generation %}`` blocks as their contents.
+
+        Hugging Face chat templates use the block to mark assistant turns for
+        training. Inference, and llama.cpp's own Jinja engine, ignore the
+        markers and keep the text between them.
+        """
+
+        tags = {"generation"}
+
+        def parse(self, parser):
+            lineno = next(parser.stream).lineno
+            body = parser.parse_statements(("name:endgeneration",), drop_needle=True)
+            call = self.call_method("_render", [], [], lineno=lineno)
+            return nodes.CallBlock(call, [], [], body).set_lineno(lineno)
+
+        def _render(self, caller=None):
+            return caller()
 
     def raise_exception(message):
         raise TemplateError(message)
@@ -43,7 +64,8 @@ def _environment():
         """
         return ""
 
-    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
+    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True,
+                                        extensions=[GenerationExtension])
     env.globals["raise_exception"] = raise_exception
     env.globals["strftime_now"] = strftime_now
     env.filters["tojson"] = tojson
@@ -75,13 +97,18 @@ def _fold_system(messages: list) -> list:
     return None
 
 
+def _is_inkling(template: str) -> bool:
+    """Whether the template uses Inkling's message markers."""
+    return "<|message_user|>" in template and "<|content_image|>" in template
+
+
 def render(template: str, messages: list, bos_token: str = "", eos_token: str = "",
            add_generation_prompt: bool = True, enable_thinking: bool = False) -> str:
     if not template:
         raise TemplateError("the model file carries no chat template")
 
     def attempt(payload):
-        return _environment().from_string(template).render(
+        rendered = _environment().from_string(template).render(
             messages=payload,
             add_generation_prompt=add_generation_prompt,
             enable_thinking=enable_thinking,
@@ -89,6 +116,10 @@ def render(template: str, messages: list, bos_token: str = "", eos_token: str = 
             eos_token=eos_token,
             tools=None,
         )
+        if add_generation_prompt and _is_inkling(template) and not rendered.endswith(
+                ("<|message_model|>", "<|content_text|>")):
+            rendered += "<|message_model|><|content_text|>"
+        return rendered
 
     try:
         return attempt(messages)

@@ -45,7 +45,7 @@ from . import paths
 
 log = logging.getLogger(__name__)
 
-RELEASE = "b10310"
+RELEASE = "b13335"
 """Pinned, so a workflow behaves the same next month. Raise it deliberately."""
 
 REPO = "ggml-org/llama.cpp"
@@ -75,8 +75,8 @@ and '#' comments ignored.
 ASSETS = {
     ("win32", "vulkan"): ("llama-{}-bin-win-vulkan-x64.zip".format(RELEASE),),
     ("win32", "cuda"): (
-        "llama-{}-bin-win-cuda-13.3-x64.zip".format(RELEASE),
-        "cudart-llama-bin-win-cuda-13.3-x64.zip",
+        "llama-{}-bin-win-cuda-13.5-x64.zip".format(RELEASE),
+        "cudart-llama-bin-win-cuda-13.5-x64.zip",
     ),
     ("win32", "cpu"): ("llama-{}-bin-win-cpu-x64.zip".format(RELEASE),),
     ("linux", "vulkan"): ("llama-{}-bin-ubuntu-vulkan-x64.tar.gz".format(RELEASE),),
@@ -109,7 +109,7 @@ EXE = ".exe" if sys.platform == "win32" else ""
 BINARIES = ("llama-completion" + EXE, "llama-cli" + EXE)
 """``llama-completion``, emphatically not ``llama-cli``.
 
-As of b10310 ``llama-cli`` is an interactive terminal UI: it draws a spinner and
+As of b13335 ``llama-cli`` is an interactive terminal UI: it draws a spinner and
 an ASCII banner to stdout and then waits, so a one-shot run never ends and the
 caller reads hundreds of kilobytes of animation frames instead of a song.
 ``llama-completion`` takes the same arguments and writes nothing but the
