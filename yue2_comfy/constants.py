@@ -220,7 +220,7 @@ bytes too."""
 WRITER_AUTO = "auto"
 LANGUAGE_CHOICES = (
     "auto", "English", "Russian", "Chinese", "Japanese", "Korean",
-    "Spanish", "French", "German", "Italian", "Portuguese",
+    "Spanish", "French", "German", "Dutch", "Italian", "Portuguese",
 )
 
 WRITER_LENGTH_LINES = {
