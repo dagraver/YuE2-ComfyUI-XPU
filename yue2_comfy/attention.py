@@ -145,9 +145,21 @@ def engine_for(name: str, device, dtype=None):
     """
     if name == SDPA:
         return None
-    if _type(device) != "cuda":
-        raise ValueError("'fast' and 'flash' attention need a CUDA card; on this device "
-                         "('{}') choose 'sdpa'.".format(_type(device) or device))
+    kind = _type(device)
+    if kind == "xpu":
+        if name == FAST:
+            from . import xpu_accel
+
+            if not xpu_accel.available(device):
+                raise ValueError("'fast' attention on XPU needs triton; choose 'sdpa'.")
+            return xpu_accel.XPUFlashDecode()
+        if name == FLASH:
+            raise ValueError("'flash' attention needs a CUDA card with flash-attn; on XPU "
+                             "choose 'fast' or 'sdpa'.")
+        raise ValueError("attention_backend must be one of sdpa, fast or flash, not {!r}".format(name))
+    if kind != "cuda":
+        raise ValueError("'fast' and 'flash' attention need a CUDA or XPU card; on this device "
+                         "('{}') choose 'sdpa'.".format(kind or device))
     major = _major(device)
     old = major is not None and major < 8
     if name == FAST:

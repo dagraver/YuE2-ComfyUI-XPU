@@ -135,17 +135,43 @@ def pinned_attention(backend: str):
                 self._guarded = guarded_graph()
 
         def __init__(self, *args, **kwargs):
+            from . import xpu_accel
+
             kwargs["attention_backend"] = attention.SDPA
+            model = args[0] if args else kwargs.get("model")
+            weight = getattr(getattr(getattr(model, "model", None), "embed_tokens", None), "weight", None)
+            model_device = getattr(weight, "device", None)
+            if (model_device is not None
+                    and getattr(model_device, "type", None) == "xpu"
+                    and xpu_accel.available(model_device)
+                    and not kwargs.get("fuse_projections")
+                    and xpu_accel.can_fuse_projections(model, model_device)):
+                kwargs["fuse_projections"] = True
             super().__init__(*args, **kwargs)
-            self.engine = attention.engine_for(name, self.device, getattr(self, "dtype", None))
-            if self.engine is not None:
-                if answering[0] is None:
-                    answering[0] = attention.Functional(functional, self.engine)
-                    cuda_graph.F = answering[0]
-                self.engine.prepare(self)
-                self.attention_backend = attention.LABELS[name]
+            self._xpu_decode = None
+            if (getattr(self.device, "type", self.device) == "xpu"
+                    and xpu_accel.available(self.device)
+                    and xpu_accel.supports_model(self.model, getattr(self, "dtype", None))):
+                if name == attention.FLASH:
+                    attention.engine_for(name, self.device, getattr(self, "dtype", None))
+                self.engine = None
+                self._xpu_decode = xpu_accel.XPUDecode(self)
+                self.attention_backend = "xpu-triton"
+            else:
+                self.engine = attention.engine_for(name, self.device, getattr(self, "dtype", None))
+                if self.engine is not None:
+                    if answering[0] is None:
+                        answering[0] = attention.Functional(functional, self.engine)
+                        cuda_graph.F = answering[0]
+                    self.engine.prepare(self)
+                    self.attention_backend = attention.LABELS[name]
 
         def _decode(self):
+            if self._xpu_decode is not None:
+                import torch
+
+                with torch.inference_mode():
+                    return self._xpu_decode.decode(self)
             if self.engine is None:
                 return super()._decode()
             import torch
@@ -157,6 +183,20 @@ def pinned_attention(backend: str):
                 return super()._decode()
             finally:
                 answering[0].decoding = None
+
+        def prefill(self):
+            if getattr(self.device, "type", self.device) == "xpu":
+                import torch
+
+                with torch.xpu.device(self.device):
+                    return super().prefill()
+            return super().prefill()
+
+        def close(self):
+            if getattr(self, "_xpu_decode", None) is not None:
+                self._xpu_decode.close()
+                self._xpu_decode = None
+            super().close()
 
         def _capture(self):
             """Upstream's rehearsals and recording, the recording then replayed once; see ``launched``.
@@ -468,6 +508,8 @@ def fused_attention(device=None):
             k = k.repeat_interleave(groups, dim=1)
             v = v.repeat_interleave(groups, dim=1)
         device_type = getattr(getattr(q, "device", None), "type", "cpu")
+        if device_type == "xpu" and kwargs.get("query_chunk_size") is None:
+            kwargs = dict(kwargs, query_chunk_size=len(q))
         if half:
             return _in_half(original, q, k, v, kwargs, device_type)
         with _fused_kernel(device_type):
