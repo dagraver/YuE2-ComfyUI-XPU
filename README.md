@@ -11,7 +11,7 @@ repository is a fork; the upstream Apache-2.0 licence and
 [NOTICE](NOTICE.md) are kept. The XPU-specific changes and this README's XPU
 notes are the fork's own.
 
-This fork tracks upstream 0.19.2 and adds native Intel XPU support. It is tested
+This fork tracks upstream 0.20.0 and adds native Intel XPU support. It is tested
 on an Intel Arc Pro B70 with `torch 2.14.0+xpu`, oneAPI 2026.1 and the `xe`
 kernel driver on Linux; the same device layer also offers Arc B50 and other XPU
 cards that torch exposes.
@@ -45,8 +45,10 @@ in about 21 seconds with the XPU graph and `sdpa` attention.*
 
 - **Devices:** `auto` follows ComfyUI; `xpu:0`, `xpu:1`, ... select an Intel
   card directly; `cpu` still works.
-- **Decode graph:** the score, performance, ASR and Whisper token loops are
-  captured with `torch.xpu.XPUGraph` and replayed between tokens.
+- **Decode graph:** the score, performance, ASR, Whisper and SheetSage2
+  Refined token loops are captured with `torch.xpu.XPUGraph` and replayed
+  between tokens. Refined runs its encoder and decoder under XPU BF16 autocast;
+  HeadBeats computes its Numba tracker on the CPU.
 - **Attention:** use `sdpa`, which is the default. `fast` and `flash` are CUDA
   kernels and are refused on XPU with a message rather than failing mid-song.
 - **Memory:** offload, free-VRAM checks, OOM retry, unload and the INT8
@@ -186,8 +188,8 @@ reports are just as welcome, and so are songs that came out wrong: they go in
 | GPU | An Intel Arc GPU (B50, B70 and other Battlemage cards; other XPU devices work where torch supports them) on a PyTorch build with XPU, such as `torch 2.14.0+xpu`. Use `sdpa` attention; `fast` and `flash` are CUDA kernels and are not available. CPU works and is roughly an hour per song |
 | Driver | Linux with the `xe` kernel driver and a matching oneAPI/Level-Zero runtime. `ZE_AFFINITY_MASK=0` selects the first card, `=1` the second; `ONEAPI_DEVICE_SELECTOR=level_zero:N` also works when the whole process should see one card. Masking at the driver level is what this fork's launch scripts use on a two-card machine |
 | VRAM | **~4.4 GiB** for a 40-second song and **~4.5 GiB** for a four-minute one, with only the half of the model each stage needs on the card, or **~3.1 GiB** for either with `low_vram` on. A card with room to spare keeps the whole model on it and uses about 10 GiB for either. See `offload` in [YuE2 Options](#yue2-options). `YuE2 Transcribe` peaks at 1.9 GiB, and at 5.5 GiB while it recognises the words of a four-minute song, 3.5 with `low_vram`; Whisper, which hears them a second time, at 1.7 GiB. Separating the voice, with `vocals_only` or `YuE2 Vocals Only`, peaks at 2.5 GiB. An edit in `YuE2 Edit Track` peaks no higher than singing the song did |
-| Disk | **7.26 GB**, as one file or as three. The INT8 build is 3.69 GB. `YuE2 Write Song` adds 2.55 GB unless you already have a GGUF, plus 32 MB of llama.cpp binaries if `llama-cpp-python` is not installed. `YuE2 Transcribe` adds 1.29 GB, 3.80 GB more once it recognises words, and 1.62 GB for a second hearing. `vocals_only`, `YuE2 Vocals Only` and `YuE2 Edit Track` add 0.85 GB, and new words in `YuE2 Edit Track` 1.84 GB for the word aligner and the 3.80 GB speech model. Songs the pack remembers take up to 4 GiB in ComfyUI's user folder, 8 with their sounds kept |
-| Packages | `tiktoken`, which ComfyUI does not ship. It is the only thing this pack adds; `requests`, which the downloader uses, is already in every ComfyUI install. `llama-cpp-python` is optional -- `YuE2 Write Song` uses it when it is there and official llama.cpp binaries when it is not |
+| Disk | **7.26 GB**, as one file or as three. The INT8 build is 3.69 GB. `YuE2 Write Song` adds 2.55 GB unless you already have a GGUF, plus 32 MB of llama.cpp binaries if `llama-cpp-python` is not installed. `YuE2 Transcribe` adds 1.29 GB, 2.76 GiB more for SheetSage2 Refined, 3.80 GB more once it recognises words, and 1.62 GB for a second hearing. `vocals_only`, `YuE2 Vocals Only` and `YuE2 Edit Track` add 0.85 GB, and new words in `YuE2 Edit Track` 1.84 GB for the word aligner and the 3.80 GB speech model. Songs the pack remembers take up to 4 GiB in ComfyUI's user folder, 8 with their sounds kept |
+| Packages | `tiktoken`, which ComfyUI does not ship, and `numba`, needed by SheetSage2 Refined + HeadBeats. `requests`, which the downloader uses, is already in every ComfyUI install. `llama-cpp-python` is optional -- `YuE2 Write Song` uses it when it is there and official llama.cpp binaries when it is not |
 
 If `tiktoken` is missing the node says so, with the right pip line for the
 interpreter ComfyUI is actually running on -- which is not the one a bare
@@ -729,12 +731,12 @@ name.
 **Model list...** at the bottom of `YuE2 Write Song` and `YuE2 Transcribe` opens
 the list itself:
 
-![The Model list window. A line under the title says the list holds the language models YuE2 Write Song and YuE2 Transcribe can use, that a Hugging Face model downloads into models/LLM the first time a run picks it, and that the list is kept in writers.json in ComfyUI's user folder. Eight cards, each marked from the pack, with Edit and Delete on the right: Qwen3.5-4B Q4_K_M on disk, Qwen3.5-9B Q4_K_M download 5.29 GB, Gemma 4 12B Q4_K_M on disk, Qwen3.8-27B Q4_K_M download 15.33 GB, Gemma 4 26B-A4B Q4_K_M download 15.78 GB, Gemma 4 31B Q4_K_M download 17.07 GB, Qwen3.6-27B Q5_K_M on disk, Gemma 4 26B-A4B Q6_K download 21.58 GB. Under each name its card and note, and the repository and file in small monospace. Below the cards, the start of the section of files found in the model folders, with the Open the models folder button](docs/llm_model_list.png)
+![Filter by download status, star a model and use it in the current node.](docs/llm_model_list.png)
 
-- Each entry has **Edit** and **Delete**. Under the entries, greyed, is every
-  model found in the model folders and in Ollama; those are offered too and
-  have nothing to edit. **Open the models folder** opens the folder downloads
-  go to.
+- **Use it** sets `model` on the node that opened the list. A connected input takes precedence.
+- Star entries and local files to put them first after `auto`. Search by name, file or folder and filter by availability.
+- **Search nested folders** extends the scan below the usual two levels for both nodes. **Rescan folders** refreshes their dropdowns. A split GGUF needs every part on disk.
+- **Edit** and **Delete** manage catalog entries. **Open the models folder** opens the download folder.
 - **Add a model** takes a Hugging Face repository and the `.gguf` in it, or the
   full path of a file on this machine. **Check it** says what the model is
   before it is saved. A file on this machine is read: whether it is a model that
@@ -779,7 +781,7 @@ downloads the same quant twice:
 
 | Where | What is read |
 |---|---|
-| ComfyUI model folders | `LLM`, `llm`, `text_encoders`, `clip`, `transformers`, `diffusion_models`, `unet`, `unet_gguf`, `checkpoints`, two levels deep |
+| ComfyUI model folders | `LLM`, `llm`, `text_encoders`, `clip`, `transformers`, `diffusion_models`, `unet`, `unet_gguf`, `checkpoints`, two levels deep by default |
 | Hugging Face cache | Every snapshot folder, labelled by repository rather than by commit hash |
 | Ollama | Every model pulled into its store, listed as `ollama: name:tag` |
 
@@ -850,12 +852,19 @@ A recording in; a score YuE2 can sing and its lyrics out. This is how a song is
 covered: the node writes down the tune of a song you already have, and
 `YuE2 Generate Song` sings that tune in whatever style its style line describes.
 
-![YuE2 Transcribe before its first run. Inputs audio, options, score_abc and lyrics; the outputs score_abc and lyrics wired on. Widgets: mode full, lyrics_auto_recognition false, model auto, seed 107215315253946, control after generate fixed, and listen on a minute at a time. Two buttons, Edit lyrics... and Edit score..., over two empty panels: No section tags yet, run once and the tags of the transcription appear here; and No score yet, run once and the transcription can be edited here](docs/node_transcribe.png)
+![YuE2 Transcribe with SheetSage2 Refined + HeadBeats selected.](docs/node_transcribe.png)
 
-*The node as it comes, with `listen` turned to `a minute at a time`. Both panels
-fill in on the first run -- the section tags on one, the transcription on the
-other -- and a **Reset** button appears beside each editor once there is
-something to reset.*
+**transcription_model** selects the music reader. `SheetSage2` is the default.
+`SheetSage2 Refined` uses a fine-tuned decoder. Try `SheetSage2 Refined + HeadBeats`
+for meter changes. It places Refined's notes on an independently tracked beat grid.
+Both modes support `listen`. Extended chords are reduced to supported YuE2 symbols
+(e.g. min7(9) becomes min7). Score edits are tied to the selected reader.
+
+Update the requirements in ComfyUI's Python and restart ComfyUI. Refined uses
+PyTorch and torchaudio 2.8+ and HeadBeats needs Numba. First use downloads about
+2.76 GiB. For manual installation copy the model repository into
+`models/audio_encoders/sheetsage2_refined/`, keeping `config.json` at its root
+and preserving the `heads/` and `sheetsage2/` folders. The inference code is MIT.
 
 **Outputs**
 
@@ -1978,6 +1987,7 @@ and Whisper only once `second_hearing` is on as well:
 | File | Size | Repository | Licence |
 | --- | --- | --- | --- |
 | `audio_encoders/sheetsage2_bf16.safetensors` | 1.29 GB | [Comfy-Org/YuE2](https://huggingface.co/Comfy-Org/YuE2) | CC BY-NC 4.0 |
+| `audio_encoders/sheetsage2_refined/` | 2.76 GiB | [anime-song/SheetSage2-Refined](https://huggingface.co/anime-song/SheetSage2-Refined/tree/5e9c494941b8c0bb322d9f17f365a6f886d5e562) | CC BY-NC 4.0 |
 | `YuE2/Qwen3-ASR-1.7B/model.safetensors` | 3.80 GB | [Qwen/Qwen3-ASR-1.7B-hf](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) | Apache-2.0 |
 | `YuE2/Qwen3-ASR-1.7B/tokenizer.json`, `config.json` | 11 MB | [Qwen/Qwen3-ASR-1.7B-hf](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) | Apache-2.0 |
 | `YuE2/whisper-large-v3-turbo/model.safetensors`, `tokenizer.json`, `generation_config.json` | 1.62 GB | [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |

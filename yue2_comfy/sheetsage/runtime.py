@@ -27,7 +27,7 @@ KEEP_RESULTS = 8
 ROOM_BYTES = 4 * 1024 ** 3
 """Free VRAM wanted before loading: 1.3 GB of weights, a window's activations (1.9 GiB measured) and a margin."""
 
-_LOCK = threading.RLock()
+model_lock = threading.RLock()
 _STATE = {"key": None, "net": None}
 _RESULTS = collections.OrderedDict()
 
@@ -44,7 +44,7 @@ def is_loaded() -> bool:
 
 def unload() -> None:
     """Let go of the network and give its memory back."""
-    with _LOCK:
+    with model_lock:
         net = _STATE["net"]
         _STATE.update(key=None, net=None)
     if net is None:
@@ -69,7 +69,7 @@ def _free_bytes(device) -> int:
         return 1 << 62
 
 
-def _make_room(device) -> None:
+def _make_room(device, required=ROOM_BYTES) -> None:
     """Room on the card for the model, taken only when it is short: first ComfyUI's models, then this pack's YuE2.
 
     A card with room to spare keeps everything where it is, so a cover made
@@ -77,7 +77,7 @@ def _make_room(device) -> None:
     """
     if not devices.is_accelerator(device):
         return
-    if _free_bytes(device) >= ROOM_BYTES:
+    if _free_bytes(device) >= required:
         return
     try:
         import comfy.model_management as mm
@@ -91,7 +91,7 @@ def _make_room(device) -> None:
         from ..vocals import runtime as vocals_runtime
 
         for name, keeper in (("Mel-Band RoFormer", vocals_runtime), ("YuE2", loader)):
-            if _free_bytes(device) >= ROOM_BYTES:
+            if _free_bytes(device) >= required:
                 break
             if keeper.is_loaded():
                 log.info("[yue2_comfy.sheetsage] unloading the kept %s model to make room", name)
@@ -102,25 +102,30 @@ def _make_room(device) -> None:
 
 def acquire(path: str, device, progress=None):
     """The network for this weights file on this device, loading it when it is not already."""
-    key = (stamp(path), str(device))
-    with _LOCK:
+    from . import model
+
+    return acquire_model((stamp(path), str(device)), device, "SheetSage2", progress,
+                         lambda: model.load(path, device), ROOM_BYTES)
+
+
+def acquire_model(key, device, name, progress, load, required):
+    """Keep only one reader resident across all transcription modes."""
+    with model_lock:
         if _STATE["key"] == key and _STATE["net"] is not None:
             return _STATE["net"]
         unload()
-        _make_room(device)
+        _make_room(device, required)
         if progress is not None:
-            progress.text("Loading SheetSage2", force=True)
-        from . import model
-
-        net = model.load(path, device)
+            progress.text("Loading " + name, force=True)
+        net = load()
         _STATE.update(key=key, net=net)
-        log.info("[yue2_comfy.sheetsage] loaded %s on %s", os.path.basename(path), device)
+        log.info("[yue2_comfy.sheetsage] loaded %s on %s", name, device)
         return net
 
 
 def remembered(key):
     """A transcription already made for this key, or None."""
-    with _LOCK:
+    with model_lock:
         result = _RESULTS.get(key)
         if result is not None:
             _RESULTS.move_to_end(key)
@@ -128,7 +133,7 @@ def remembered(key):
 
 
 def remember(key, result) -> None:
-    with _LOCK:
+    with model_lock:
         _RESULTS[key] = result
         _RESULTS.move_to_end(key)
         while len(_RESULTS) > KEEP_RESULTS:
