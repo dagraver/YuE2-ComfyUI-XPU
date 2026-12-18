@@ -1966,6 +1966,84 @@ def run_track_playback(check: str):
 
 
 @needs_node
+def test_apply_and_run_queues_the_whole_graph_once_and_keeps_unfinished_edits_open():
+    run_track_playback("""
+        const calls = [];
+        const nodeSong = () => "";
+        const app = {queuePrompt: async (...args) => { calls.push(args); return true; }};
+        const track = playerWindow({before: {}}, null);
+        track.paintButtons = () => {};
+        track.close = () => { track.isClosed = true; };
+        track.sameEdit = () => true;
+        for (const field of ["working", "editing", "breaking", "going", "restyling"]) {
+            track[field] = true;
+            await track.applyAndRun();
+            track[field] = false;
+        }
+        track.take = BEFORE;
+        await track.applyAndRun();
+        assert.equal(calls.length, 0);
+        assert.ok(!track.isClosed);
+        track.take = 1;
+        const queue = app.queuePrompt;
+        for (const failure of [async () => false, async () => { throw Error("offline"); }]) {
+            app.queuePrompt = failure;
+            await track.applyAndRun();
+            assert.ok(!track.isClosed && !track.queueingWorkflow);
+        }
+        app.queuePrompt = queue;
+        await Promise.all([track.applyAndRun(), track.applyAndRun()]);
+        assert.deepEqual(calls, [[0, 1]]);
+        assert.ok(track.isClosed);
+    """)
+
+
+@needs_node
+def test_apply_and_run_offers_the_saved_original_before_queueing():
+    run_track_playback("""
+        const nodeSong = node => node.key;
+        const audioOn = node => node.on;
+        const audioJoined = node => node.on && node.connected;
+        const toggleAudio = node => { node.on = !node.on; };
+        const track = playerWindow({}, null);
+        track.node = {key: "original", on: true, connected: true};
+        track.paintButtons = () => {};
+        track.close = () => { track.isClosed = true; };
+        const calls = [];
+        const app = {queuePrompt: async (...args) => calls.push([track.node.on, ...args])};
+        let questions = 0, answer;
+        const confirmed = async (text, options) => {
+            assert.ok(options.alternative);
+            questions++;
+            return answer;
+        };
+        answer = false;
+        await Promise.all([track.applyAndRun(), track.applyAndRun()]);
+        assert.equal(questions, 1);
+        assert.ok(track.node.on && !track.isClosed && !track.queueingWorkflow);
+        assert.deepEqual(calls, []);
+        answer = "alternative";
+        await track.applyAndRun();
+        assert.deepEqual(calls, [[true, 0, 1]]);
+        track.isClosed = false;
+        answer = true;
+        await track.applyAndRun();
+        assert.deepEqual(calls[1], [false, 0, 1]);
+        assert.ok(track.isClosed && track.node.connected);
+        assert.equal(track.node.key, "original");
+        for (const [on, connected, key] of [[false, true, "original"],
+                                            [true, false, "original"], [true, true, ""]]) {
+            track.isClosed = false;
+            track.node = {on, connected, key};
+            await track.applyAndRun();
+            assert.deepEqual(calls.at(-1), [on, 0, 1]);
+        }
+        assert.equal(questions, 3);
+        assert.equal(calls.length, 5);
+    """)
+
+
+@needs_node
 def test_a_loop_can_repeat_the_final_fraction_of_a_second_and_be_stopped():
     """Tiny tail selections still seek to their own start after the player's ended event."""
     run_track_playback("""
@@ -3895,3 +3973,20 @@ def test_the_count_beside_the_facts_names_the_lines_that_do_not_fit():
     assert nothing is None
     assert problem == {"text": "words not shown", "title": "No lyrics yet.", "warn": False}
 
+
+@needs_node
+def test_smart_replace_survives_the_browser_and_python_and_respects_a_manual_selection():
+    from yue2_comfy.inpaint import track
+
+    data = run_edits("""
+        const words = (stop, span) => e.wordsFor([2, stop], "one three", 1, 9, span, {smart: true});
+        const made = [words(3, null), words(4, null), words(3, {from: 1, to: 2}),
+                      words(3, {first: 2, stop: 3}), e.wordsFor([2, 3], "one three", 1, 9)];
+        const body = e.writeEdits(made);
+        const invalid = e.readEdits(JSON.stringify([{...made[0], smart: "false"}])).error;
+        console.log(JSON.stringify([body, e.writeEdits(e.readEdits(body).edits), invalid]));
+    """)
+    assert data[0] == data[1] and "smart" in data[2]
+    edits = track.read(data[0])
+    assert [edit.smart for edit in edits] == [True, False, False, False, False]
+    assert json.loads(track.written(edits)) == json.loads(data[0])

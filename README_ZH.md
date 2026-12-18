@@ -96,7 +96,8 @@
     [YuE2 Generate Song] -> [YuE2 Edit Track] -> [Save Audio]
                               Edit track...  (把这首歌当作音轨打开)
 
-见 [YuE2 Edit Track](#yue2-edit-track-编辑音轨)。
+要编辑外部录音，请将 [YuE2 Import Audio](#yue2-import-audio-导入录音) 接到
+[YuE2 Edit Track](#yue2-edit-track-编辑音轨)。
 
 如果本节点包对你有用，在 GitHub 上点个 star 能帮别人找到它。错误报告同样欢迎，
 唱出来不对劲的歌也一样欢迎：都发到
@@ -110,6 +111,7 @@
 - [节点](#节点) - [YuE2 Generate Song 生成歌曲](#yue2-generate-song-生成歌曲) -
   [YuE2 Write Song 写歌](#yue2-write-song-写歌) - [YuE2 Transcribe 扒谱](#yue2-transcribe-扒谱) -
   [YuE2 Load MIDI 加载 MIDI](#yue2-load-midi-加载-midi) - [YuE2 Vocals Only 只留人声](#yue2-vocals-only-只留人声) -
+  [YuE2 Import Audio 导入录音](#yue2-import-audio-导入录音) -
   [YuE2 Edit Track 编辑音轨](#yue2-edit-track-编辑音轨) - [YuE2 LoRA 适配器](#yue2-lora-适配器) -
   [YuE2 Options 选项](#yue2-options-选项) - [Generation Info](#yue2-generation-info) - [分阶段节点](#分阶段节点)
 - [歌曲长度](#歌曲长度)
@@ -149,7 +151,7 @@ git clone https://github.com/pytraveler/YuE2-ComfyUI
 
 ## 示例工作流
 
-节点包自带十二个工作流。装好之后，它们会出现在 ComfyUI 的模板浏览器里
+节点包自带十三个工作流。装好之后，它们会出现在 ComfyUI 的模板浏览器里
 （*Workflow -> Browse Templates*），归在本节点包的名字下面。每一个都是独立的一张
 卡片，也都能独立跑起来：打开时没有任何节点被绕过，也不必先静音另一条分支才能
 按下 Run。
@@ -168,8 +170,9 @@ git clone https://github.com/pytraveler/YuE2-ComfyUI
 | 10 | **A song with LoRA** —— 同一个歌曲节点，前面接上适配器 | YuE2 权重和一个你自己的 LoRA |
 | 11 | **Edit a song** —— 先出一首歌，再把其中一部分重唱、剪掉、挪位置或者往下续 | YuE2 权重和 0.85 GB 的人声分离器；换新词还要 1.84 GB 的对齐器和 Qwen3-ASR（3.8 GB） |
 | 12 | **An instrumental** —— 没有人声的音乐，由一个纯音乐适配器来写、来演奏 | YuE2 权重，以及放在 `models/loras` 里的 Mothersuperior 那个 279 MB 的纯音乐 LoRA |
+| 13 | **Import and edit a recording** —— 导入录音，用 Refined + HeadBeats 转录乐谱，再用 Smart Replace 替换歌词 | [YuE2-3B 和导入模型](#yue2-import-audio-导入录音)、Refined、人声分离器、Qwen3-ASR、GGUF 写作模型和词对齐器 |
 
-模板 1 到 3 和 7 到 12 用的是 `YuE2` 菜单。模板 4 到 6 把一次运行拆开成各个阶段，
+模板 1 到 3 和 7 到 13 用的是 `YuE2` 菜单。模板 4 到 6 把一次运行拆开成各个阶段，
 `YuE2/Advanced` 就是为这个准备的。
 
 每一个都带着一张 **Read me first** 说明：它做什么、会下载什么、按下 Run 之前要设置
@@ -965,6 +968,28 @@ MIDI 文件有旋律，没有词。YuE2 学习的是词和谱本来就配套的�
 
 模板 9 *An a cappella song* 就是这个开关，配上了这样一条风格。
 
+### YuE2 Import Audio 导入录音
+
+    Load Audio -> YuE2 Import Audio -> YuE2 Edit Track -> Save Audio
+
+![YuE2 Import Audio 节点已连接音频输入和输出，另有可选的 options 和 score_abc 输入，以及风格和歌词填写区。](docs/node_import_audio.png)
+
+导入一段 1 至 360 秒的单声道或立体声录音。在 YuE2 Options 中选择 **28 层 YuE2-3B**。
+v9 NAR 适配器与 38 层 FTW 不兼容。导入只读取 YuE2 编码器和词表，编辑时才使用选定的解码器。
+
+- 按秒选择 Retake 只需音频。`style` 和 `lyrics` 可填写原曲风格和歌词。
+- 按小节或音符编辑时，将同一录音送入 **YuE2 Transcribe**（可选 Refined + HeadBeats），
+  在导入前接入 `score_abc`，也可以接入 `lyrics`。Edit Track 使用 Mel-Band RoFormer 对齐小节。
+- 输出为 48 kHz 立体声原录音，末尾按需补不到 40 毫秒的静音。即使关闭声音缓存，歌曲文件也会
+  保存完整录音。重复导入会复用已保存的歌曲，修改设置不会覆盖它。
+- 首次使用会下载约 2.8 GB 的权重（CC BY-NC 4.0）。使用 `download=off` 时，将
+  [MERT](https://huggingface.co/m-a-p/MERT-v2-FullSong) 的 `model.safetensors`
+  放在 `models/audio_encoders/MERT-v2-FullSong/`。将
+  [Mothersuperior](https://huggingface.co/Mothersuperior/yue2-mothersuperior-realaudio-tokenizer-v4)
+  的 `tokenizer_head_joint_v9.safetensors` 放在 `models/YuE2/YuE2-RealAudio/`，
+  将 `nar_lora_joint_v9_comfyui.safetensors` 放在 `models/loras/YuE2/`。
+  歌曲已自动使用 AR 0、NAR 1 的适配器，无需重复添加。
+
 ### YuE2 Edit Track 编辑音轨
 
 改掉一首做好的歌里的一部分，其余的保持原样。一段可以重唱、剪掉、换新词或换新音符，
@@ -973,7 +998,7 @@ MIDI 文件有旋律，没有词。YuE2 学习的是词和谱本来就配套的�
 ComfyUI 核心和其他任何 YuE2 节点包也都没有。
 
     [YuE2 Edit Track]
-      audio    (可选：本节点包唱的一首歌)
+      audio    (可选：生成或导入的歌曲)
       takes    (1 到 4)
       options  (可选)
       -> audio
@@ -992,7 +1017,7 @@ ComfyUI 核心和其他任何 YuE2 节点包也都没有。
 
 **输入**
 
-- `audio` —— 这套安装唱过的一首歌：`YuE2 Generate Song`、`YuE2 Render Plan` 或
+- `audio` —— `YuE2 Import Audio`、`YuE2 Generate Song`、`YuE2 Render Plan` 或
   `YuE2 Decode Latents` 的输出，或者用 `Load Audio` 读进来的这样一首歌的 FLAC 或
   WAV。可选：什么都没接时，节点会打开用 `Saved songs...` 选中的那首歌。节点上这个
   输入旁边的方框可以把它关掉 —— 关掉后节点接着编辑它上一次编辑的那首歌，或者之后用
@@ -1014,14 +1039,14 @@ ComfyUI 核心和其他任何 YuE2 节点包也都没有。
 [保存下来的歌](#保存下来的歌) —— 节点凭声音找到对应的歌。`Save Audio` 存下的 FLAC
 或 WAV 在重启之后也能重新找到；MP3 或任何其他有损格式几乎会改掉每一个采样点，节点
 会说明正是因为这个才找不到。用 `vocals_only` 做出来的歌会被拒绝：先编辑整首歌，再把
-人声取出来。本节点包没唱过的录音，目前还不能编辑。
+人声取出来。请先用 `YuE2 Import Audio` 导入外部录音。
 
 #### 音轨窗口
 
 `Edit track...` 把歌作为一条音轨打开：波形；波形上方是这首歌乐谱里的小节和段落，
 靠分离出的人声对到声音上；旁边是歌词，唱到哪句亮哪句；下面是上一次编辑的几版。
 
-![音轨窗口，标题是 Track -- YuE2 Edit Track，下面一行字 The song as this node hands it on. Nothing is sung until Render, and every take already sung is kept, so undoing an edit or keeping another take costs nothing. 顶部是 Play、变灰的 Play selected、0:00 / 3:43、变灰的 Fit 和 Saved songs...，右边一个蓝色的 Render 按钮。段落条上依次是 intro, verse, chorus, verse, chorus, bridge, chorus, interlude, verse, chorus, outro，下面是从 4 到 91 的小节编号，再下面是整首歌的波形和从 0:00 到 3:30 的时间标尺。波形下方是 Nothing selected、变灰的 Retake 和 Cut，然后是 Notes...、Go on...、Break... 和变灰的 Undo last edit。右边是 Words 面板，里面是这首歌的俄语歌词，分在 [Verse], [Chorus], [Verse], [Chorus], [Verse], [Chorus], [Bridge] 和 [Outro] 下面。底部是两行字 The track is drawn. Select a stretch and press Retake or Cut. 和 No edits yet: the node hands the song on as it came in.，还有关于拖动、Alt、段落、滚轮、Space 和 Escape 的帮助说明，以及一个 Close 按钮](docs/track_editor_window.png)
+![音轨编辑器中有两个 Smart Replace 版本，已选中第二版。右下角是 Apply & Run 和 Close 按钮。](docs/track_editor_window.png)
 
 *一首 3:43 的歌第一次打开，还什么都没选。段落条上的名字是模型所写乐谱里的段落，
 不一定和旁边歌词里的标签对得上：这里乐谱写的是桥段，而歌词在同一位置是第三段主歌。
@@ -1039,6 +1064,11 @@ ComfyUI 核心和其他任何 YuE2 节点包也都没有。
   应用编辑。要撤销，点击 `Undo last edit`，再点 `Render`。
 - **导出。** `Export selected` 将当前预览的选区下载为 16 位 PCM WAV。如果小节起点
   早于录音起点，下载的片段从录音的第一个采样点开始。
+- **保存编辑。** 选好版本后点击 **Apply & Run**。如果 `audio` 输入已连接并启用，
+  且节点已记住原曲，选择 **Turn off & Run** 即可关闭输入并使用已保存的原曲，连线会保留。
+  **Keep on & Run** 会保留输入。种子改变或缓存为空时，歌曲可能会重新生成。
+  **Cancel** 返回编辑器。两种运行方式都会执行完整的工作流，包括 Save Audio 和其他所有
+  启用的输出节点。**Close** 只关闭窗口。
 - **演唱。** 这些按钮只是把一项编辑写进节点的列表，什么都不唱。`Render` 只运行这一个
   节点，所以几项编辑可以在一次运行里完成，手滑点错一下也不会白白占用显卡一分钟。
   几版上方有一个蓝框，说明下一次运行要做什么，并带一个执行它的按钮：`Sing it`、
@@ -1071,10 +1101,11 @@ ComfyUI 核心和其他任何 YuE2 节点包也都没有。
   接缝跟着乐谱的乐句走，所以进入下一段落的弱起会跟着下一段落留下。剪在歌曲开头或结尾
   时会加上淡入淡出，默认淡入 0.2 秒、淡出 1.5 秒，调整它不需要唱任何东西。
 - **新词。** 在歌词面板里点一行就能输入，按住 Shift 可以把同一段落的第二行也带上；
-  `Sing these words` 写入这项编辑。这一段从前一行的最后一个词开始，模型把这个词重唱
-  一遍，顺势接进新的一行。每行落在哪里由 Qwen3-ForcedAligner 确定，保留听上去唱出
-  新词最多的那一版。一行流行歌词在两版里都完整唱了出来，一行说唱歌词两版分别唱出了
-  10 个词里的 8 个和 9 个。
+  `Sing these words` 写入这项编辑。新建单行编辑时默认开启 **Smart Replace**。
+  输入完整的一行，编辑器会根据 Qwen3-ForcedAligner 的时间标记找到替换的词，
+  在两端留出少量余地，只重唱这一小段，有助于保持原来的音区。选取版本时只核对新词。
+  手动选区始终优先。取消勾选后，会从上一行的最后一个词开始重唱整行。
+  旧编辑、插入或删除词语、整行替换以及时间标记不可靠时也沿用整行模式。
 - **Notes...** 在这首歌上打开[乐谱编辑器](#乐谱编辑器)，歌词画在音符下面。音符有改动
   的小节会重唱，相隔较远的改动各自成为单独的编辑；速度、小节、调和段落在这里是固定的。
   四个小节的新音符，在一首流行歌里 50 处唱出了 49 处，一首说唱里 81 处唱出 61 处，
@@ -1209,8 +1240,7 @@ NAR 把这段演唱变成声音 —— 音色、混音、制作。ComfyUI 自己
 输入。把一行关掉，它会留在工作流里，但不参与演唱。
 
 **文件从哪儿来。** ComfyUI 知道的每一个 `loras` 文件夹，包括
-`extra_model_paths.yaml` 里的，以及检出目录旁边的 `models/loras`。节点包从不
-下载适配器：这些正是 ComfyUI 自己的 LoRA 加载器列出的文件夹，所以在那边能看到
+`extra_model_paths.yaml` 里的，以及检出目录旁边的 `models/loras`。这些正是 ComfyUI 自己的 LoRA 加载器列出的文件夹，所以在那边能看到
 的文件，在这里也能看到。列表对每个文件只读一次文件头，并把读到的东西记下来，
 所以一整个文件夹的图像 LoRA，第一次花十分之一秒，之后就不再花时间。一行用文件夹
 下的路径来指明它的文件；模板里写的那种光秃秃的文件名，只要叫这个名字的文件只有
@@ -1289,6 +1319,7 @@ CC BY-NC 4.0）：它写出一份没有人声音符的乐谱，然后把它演�
 - `vae` —— `standard` 用来听，`legacy` 用来复现已发表的基准测试数字。
   `rs_x3_v1`、`rs_x3_v2`、`rs_x3_v3.1` 和 `rs_x3_v3.2` 是 Ruach Studio 的可选
   FP32 解码器，每个需要一个 803 MB 的文件。
+  选择 `rs_256_v1` 即可使用 U1 + D256（39 + 813 MB）。
 - `device`、`keep_model_loaded` —— 模型在哪儿跑，以及两次运行之间是否常驻。
 - `attention_backend` —— 写乐谱和演唱时用的注意力内核。默认的 `sdpa` 是 torch
   自带的；`fast` 把注意力拆开，交给 torch 的高效（efficient）内核去算，不用装任何
@@ -1348,6 +1379,12 @@ CC BY-NC 4.0）：它写出一份没有人声音符的乐谱，然后把它演�
 要使用 Ruach Studio 的 [YuE2-RS-FTW-4.6B](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B)，
 请在 `checkpoint` 中选择 `yue2_rs_ftw_4.6b_bf16.safetensors`。加载器从文件头读取层数。
 要使用随文件附带的解码器，请选择 `vae=standard`。FTW 的层编号与 3B 不同，使用 FTW 时请断开 LoRA。
+
+[FTW v2](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2/tree/main/comfyui)
+和 v1 的文件名相同。建议分别放在 `models/checkpoints/FTW-v1/` 和
+`models/checkpoints/FTW-v2/` 中。手动选择 BF16 或 INT8 ConvRot 的 safetensors 文件。
+这些节点无需给 ComfyUI 打补丁。若文件头保留了官方 FTW 标题，Generation Info
+会在 `model_title` 和文本报告中显示版本，`model_name` 仍为文件名。
 
 新计划和已保存的歌曲会记录实际使用的文件。渲染时，选项中的 `auto` 保留计划所用的模型；
 明确选择另一个 checkpoint 则会覆盖它。编辑歌曲使用歌曲自己的模型。
@@ -1488,7 +1525,7 @@ BPE。用本节点包自己的分词器实测：
 ## 权重都落在哪儿
 
 节点在第一次使用时去取权重，所以新装好之后，除了运行它什么都不用做。机器上已经有的
-文件就地使用，什么都不会下载两遍。LoRA 适配器是例外：本节点包从不下载 LoRA，只从
+文件就地使用，什么都不会下载两遍。只有 Import Audio 会自动下载 NAR v9 适配器。其他 LoRA 从
 [YuE2 LoRA](#yue2-lora-适配器) 一节列出的文件夹里读。
 
 | `download` | 取什么 | 放到哪儿 |
@@ -1521,12 +1558,18 @@ INT8 检查点只在量化误差的范围内算是同一个模型，所以只有
 在 `YuE2 Options` 的 `vae` 中选择 VAE-RS，与 `checkpoint` 分开设置。
 `YuE2-VAE-RS-x3_v1.safetensors`、`YuE2-VAE-RS-x3_v2.safetensors`、
 `YuE2-VAE-RS-x3_v3.1.safetensors` 和 `YuE2-VAE-RS-x3_v3.2.safetensors`
-由 [Ruach Studio 和 Viktor Zhuromskyy](https://huggingface.co/goldhub/YuE2-RS-Finetunes/tree/main/VAE-RS)
+由 [Ruach Studio 和 Viktor Zhuromskyy](https://huggingface.co/goldhub/YuE2-VAE-RS-x3/tree/main/VAE-RS)
 发布。只有选中时才会下载，保存到 `ComfyUI/models/YuE2/VAE-RS/`。
 若 `download` 为 `off`，请手动放入该目录或已配置的 `models/vae` 文件夹。
 每个文件 803 MB，权重许可为 CC BY-NC 4.0。解码始终使用 FP32 并关闭 TF32；
 `low_vram` 通过缩小分块节省显存。用 `YuE2 Decode Latents` 可以比较同一次演唱的
 不同解码结果，无需重新生成演唱。默认值仍是 `standard`。
+
+使用 `rs_256_v1` 时，请将 `YuE2-VAE-RS-U1_v1_165K.safetensors` 和
+`YuE2-VAE-RS-D256_v1_60K.safetensors` 按原名放在同一文件夹。下载设置和许可证同上。
+节点会校验两个文件的 SHA-256。U1 处理整首歌的潜变量，D256 再分块解码。
+峰值超过 0.989 时会等比例降低双声道音量。局部编辑需要解码整首歌，
+仅在编辑区域交叉淡化拼接，长曲目可能需要更多时间。
 
 `YuE2 Write Song` 有自己的模型，取法相同，而且只在机器上一个 GGUF 都没有时才去取：
 

@@ -19,7 +19,7 @@ from .constants import (
     DEFAULT_OPTIONS, DEFAULT_STYLE, DOWNLOAD_CHOICES, LANGUAGE_CHOICES, LEGACY_ATTENTION,
     LORA_INPUT_TOOLTIP, LORA_TYPE, LYRICS_TOOLTIP, MAX_SECONDS, OFFLOAD_CHOICES, OPTIONS_TYPE,
     QUANTIZATION_CHOICES, SAMPLE_RATE, SEED_TOOLTIP, STYLE_TOOLTIP, TRANSPOSE_LIMIT, VAE_CHOICES,
-    VAE_RS_VARIANTS, WRITER_AUTO,
+    RS_DECODERS, WRITER_AUTO,
     WRITER_LENGTH_CHOICES,
     WRITER_LENGTH_DEFAULT, WRITER_LENGTH_LINES, WRITER_MAX_NEW_TOKENS,
     WRITER_REPETITION_PENALTY, WRITER_TEMPERATURE, WRITER_TOP_K, WRITER_TOP_P,
@@ -27,6 +27,7 @@ from .constants import (
 )
 from .progress import (Band, NodeProgress, announce, interrupted, refuse,
                        translate_interrupt)
+from .import_audio import YuE2ImportAudio
 from .load_midi import MIDI_CLASSES, MIDI_NAMES
 from .edit_track import EDIT_CLASSES, EDIT_NAMES
 from .lora.node import LORA_CLASSES, LORA_NAMES
@@ -131,7 +132,9 @@ VAE_TOOLTIP = (
     "each will not sound identical.\n\n"
     "The 'rs_x3' choices use Ruach Studio's optional FP32 decoders. 'rs_x3_v3.1' "
     "reduces high-frequency artifacts. 'rs_x3_v3.2' reduces them further at the "
-    "cost of reconstruction fidelity. Each needs its own 803 MB file. Missing "
+    "cost of reconstruction fidelity. Each needs its own 803 MB file. "
+    "'rs_256_v1' runs U1 and D256 in FP32 (39 + 813 MB). It keeps the same "
+    "performance and scales loud peaks together to avoid clipping. Missing "
     "files are downloaded only when downloads are enabled."
 )
 
@@ -328,7 +331,7 @@ class YuE2Options:
         else:
             path = checkpoints.catalogue().get(checkpoint)
             mark = (checkpoint, checkpoints._stamp(path) if path else None)
-        if vae not in VAE_RS_VARIANTS:
+        if vae not in RS_DECODERS:
             return mark
         from . import paths, vae_rs
 
@@ -336,7 +339,7 @@ class YuE2Options:
             decoder = vae_rs.find(paths.search_roots(), vae)
         except (OSError, ValueError):
             return float("nan")
-        return (mark, (decoder, checkpoints._stamp(decoder)) if decoder else None)
+        return (mark, (decoder, vae_rs.stamp(decoder, vae, checkpoints._stamp)) if decoder else None)
 
     @classmethod
     def VALIDATE_INPUTS(cls, attention_backend=DEFAULT_OPTIONS["attention_backend"], checkpoint="auto"):
@@ -622,6 +625,7 @@ class YuE2WriteSong:
 
 
 NODE_CLASS_MAPPINGS = {
+    "YuE2ImportAudio": YuE2ImportAudio,
     "YuE2GenerateSong": YuE2GenerateSong,
     "YuE2WriteSong": YuE2WriteSong,
     "YuE2Options": YuE2Options,
@@ -635,6 +639,7 @@ NODE_CLASS_MAPPINGS.update(LORA_CLASSES)
 NODE_CLASS_MAPPINGS.update(EDIT_CLASSES)
 
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "YuE2ImportAudio": "YuE2 Import Audio",
     "YuE2GenerateSong": "YuE2 Generate Song",
     "YuE2WriteSong": "YuE2 Write Song",
     "YuE2Options": "YuE2 Options",

@@ -81,8 +81,11 @@ its LICENSE and NOTICE are included beside it. SnakeBeta and Oobleck follow
 stable-audio-tools (Stability AI, MIT) and BigVGAN (NVIDIA, MIT), whose notices
 are included in `yue2_comfy/vendor/vae_rs/licenses/`.
 
-The optional VAE-RS x3 v1 and v2 weights are adaptations of YuE2-Vae under
-CC BY-NC 4.0. They are downloaded separately and are not redistributed here.
+The U1 + D256 loader in the same folder, `yue2_vae_rs256.py`, comes from
+[Ruach Studio](https://huggingface.co/goldhub/YuE2-VAE-RS-x3/tree/bbe142eb29d7de26b1a9a713dfa723822fdfc6c4/VAE-RS/kit)
+under Apache-2.0. This pack changes the x3 import to a relative import.
+The optional x3, U1 and D256 weights are CC BY-NC 4.0. They are downloaded
+separately and are not redistributed here.
 
 ## The example style lines
 
@@ -196,6 +199,14 @@ which the pack downloads on first use, pinned to one revision, and does not
 redistribute. A conversion of the same weights already on the machine, such as
 kijai's `MelBandRoformer_fp16.safetensors`, is used in its place; that file is
 the user's own and carries whatever terms it came with.
+
+## Import Audio
+
+The [MERT-v2-FullSong](https://huggingface.co/m-a-p/MERT-v2-FullSong) weights
+by m-a-p and the [v9 tokenizer head and NAR adapter](https://huggingface.co/Mothersuperior/yue2-mothersuperior-realaudio-tokenizer-v4)
+by Mothersuperior are licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
+They are downloaded separately on first use. Neither the weights nor the
+upstream training scripts are included in this package.
 
 ## The llama.cpp binaries
 
