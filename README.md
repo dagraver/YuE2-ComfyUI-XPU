@@ -11,7 +11,7 @@ repository is a fork; the upstream Apache-2.0 licence and
 [NOTICE](NOTICE.md) are kept. The XPU-specific changes and this README's XPU
 notes are the fork's own.
 
-This fork tracks upstream 0.20.0 and adds native Intel XPU support. It is tested
+This fork tracks upstream 0.23.0 and adds native Intel XPU support. It is tested
 on an Intel Arc Pro B70 with `torch 2.14.0+xpu`, oneAPI 2026.1 and the `xe`
 kernel driver on Linux; the same device layer also offers Arc B50 and other XPU
 cards that torch exposes.
@@ -1360,11 +1360,9 @@ edit.
 
 ![Edit Track with two Smart Replace takes. Take 2 is selected. Apply & Run and Close are in the lower right.](docs/track_editor_window.png)
 
-*A 3:43 song opened for the first time, with nothing selected yet. The names on
-the strip are the sections of the score the model wrote, and they need not match
-the tags of the lyrics beside them: here the score has a bridge where the lyrics
-have their third verse. The window lays the words on the score's sections by the
-same rule the node uses.*
+*Take 2 replaces "coat" with "hat". The bright band marks the words sung
+again. The lighter bands include the audio blended into the recording on
+each side. Select **As it was** to compare with the original.*
 
 - **Selecting.** A drag selects whole bars and snaps to them, and with Alt
   held, beats. Turn off `Snap to grid` to select by time. A click on the
@@ -1441,10 +1439,15 @@ same rule the node uses.*
   the full line. The editor uses Qwen3-ForcedAligner to locate the changed
   words and sings that part again with a small margin. This can help keep
   the singer in the same register. The editor scores takes on the replacement
-  words. A manual selection always takes priority. Turn the checkbox off to
-  sing the whole line starting with the previous line's last word. Saved
-  edits without the flag, insertions, deletions, whole lines and uncertain
-  timings use that same full-line mode.
+  words. When timing is uncertain, it checks the line with several short
+  clips, using vocal notes when they fit the lyrics. If needed, it tries
+  the isolated voice. If the boundaries still disagree, remove the pending
+  edit with **Undo last edit**, select the sung phrase on the waveform and
+  enter the new line again. A manual selection always takes priority.
+  Insertions, deletions and full rewrites use the whole line. Smart Replace
+  asks for a selection if this would include a long break. Turning it off
+  restores the original behaviour, starting at the previous line's last
+  word. Saved edits without the flag keep that behaviour.
 - **Notes...** opens the [score editor](#the-score-editor) on the song, with
   its words drawn under the notes. The
   bars whose notes changed are sung again, and changes far apart become edits
@@ -1738,9 +1741,9 @@ when this node is not on the graph at all.
 - `download`, `quantization` -- where the weights come from when they are not
   on the machine yet, and which build to fetch. See
   [Where the weights go](#where-the-weights-go).
-- `ode_steps` -- solver steps for the acoustic stage. `32` is what the model
-  was released with. Fewer is faster and thinner; more costs time and changes
-  the result rather than clearly improving it.
+- `ode_steps` -- solver steps for the acoustic stage, from `8` to `256`.
+  The default is `32`. More steps take longer and can change the sound.
+  Higher values do not guarantee better quality.
 - Sampling for both stages: temperature, top-p, top-k, repetition penalty.
 - `offload` -- how much of the model the card holds at once. YuE2 has one set
   of weights for the score and the performance and another for the audio, and
@@ -1827,6 +1830,11 @@ under `YuE2/Advanced` for separate `lyrics`, `seed` (INT), `style`, `model_name`
 `steps` (INT) and readable `text` outputs. Absolute model paths are omitted.
 Old latent data without a recorded seed exports `null`; the field extractor
 requires a known seed. Decoding again keeps the original singing parameters.
+
+Check `truncated.abc` for the score and `truncated.semantic` for the song.
+A value of `true` means that stage ran out of tokens before the model
+signalled the end. If the song was cut short, check `max_seconds` in
+**YuE2 Options**. Older results may omit `truncated`.
 
 ### Staged nodes
 
